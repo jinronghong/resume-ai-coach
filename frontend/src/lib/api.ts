@@ -1,0 +1,235 @@
+import axios, { AxiosError } from 'axios';
+
+export const TOKEN_STORAGE_KEY = 'resume_coach_token';
+
+export interface Result<T> {
+  code: number;
+  message: string;
+  data: T;
+}
+
+export interface UserMeResponse {
+  id: number;
+  email: string;
+  balanceCredits: number;
+  frozenCredits: number;
+}
+
+export interface TokenResponse {
+  token: string;
+}
+
+export type ParseStatus = 'PENDING' | 'PARSING' | 'SUCCESS' | 'FAILED';
+
+export interface ResumeDetailResponse {
+  id: number;
+  fileName: string;
+  parseStatus: string;
+  structuredJson: unknown;
+  createdAt: string;
+}
+
+export interface ResumeListItemResponse {
+  id: number;
+  fileName: string;
+  parseStatus: string;
+  createdAt: string;
+}
+
+export type TargetRole = 'Java_Backend' | 'AI_Agent';
+
+export interface StartInterviewResponse {
+  sessionId: number;
+  openingQuestion: string;
+  currentRound: number;
+  maxRounds: number;
+  costCredits: number;
+}
+
+export interface InterviewListItemResponse {
+  id: number;
+  resumeId: number;
+  targetRole: string;
+  currentRound: number;
+  maxRounds: number;
+  status: string;
+  costCredits: number;
+  createdAt: string;
+}
+
+export interface InterviewMessageItem {
+  role: string;
+  content: string;
+  roundNo: number;
+  createdAt: string;
+}
+
+export interface InterviewSummaryReport {
+  overallScore?: number;
+  strengths?: string[];
+  weaknesses?: string[];
+  referenceAnswers?: Array<{ topic: string; answer: string }>;
+  suggestions?: string[];
+  summary?: string;
+  [key: string]: unknown;
+}
+
+export interface InterviewReportResponse {
+  sessionId: number;
+  status: string;
+  currentRound: number;
+  maxRounds: number;
+  summaryReport: InterviewSummaryReport | null;
+  messages: InterviewMessageItem[];
+}
+
+export interface LedgerItemResponse {
+  id: number;
+  bizType: string;
+  bizId: string;
+  deltaCredits: number;
+  balanceAfter: number;
+  createdAt: string;
+}
+
+export interface WalletSummaryResponse {
+  balanceCredits: number;
+  frozenCredits: number;
+  ledgers: LedgerItemResponse[];
+}
+
+export interface CdkeyRedeemResponse {
+  addedCredits: number;
+  balanceCredits: number;
+}
+
+export interface DiagnosisChunkPayload {
+  taskId: number;
+  content: string;
+  cached: boolean;
+}
+
+export interface DiagnosisDonePayload {
+  taskId: number;
+  cached: boolean;
+  status: string;
+}
+
+export interface DiagnosisErrorPayload {
+  taskId: number | null;
+  message: string;
+}
+
+export interface InterviewChunkPayload {
+  sessionId: number;
+  round: number;
+  content: string;
+}
+
+export interface InterviewDonePayload {
+  sessionId: number;
+  round: number;
+  currentRound: number;
+  finished: boolean;
+}
+
+export interface InterviewErrorPayload {
+  sessionId: number | null;
+  message: string;
+}
+
+export function getStoredToken(): string | null {
+  return localStorage.getItem(TOKEN_STORAGE_KEY);
+}
+
+export function setStoredToken(token: string | null): void {
+  if (token) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token);
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export const apiClient = axios.create({
+  baseURL: '',
+  timeout: 120000,
+});
+
+apiClient.interceptors.request.use((config) => {
+  const token = getStoredToken();
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+  return config;
+});
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error: AxiosError<Result<unknown>>) => {
+    const status = error.response?.status;
+    const backendMessage = error.response?.data?.message;
+    const message = backendMessage || (status ? `请求失败（HTTP ${status}）` : '网络连接异常，请确认后端服务已启动');
+    if (status === 401) {
+      setStoredToken(null);
+      if (!window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
+      }
+    }
+    return Promise.reject(new Error(message));
+  },
+);
+
+function unwrap<T>(res: { data: Result<T> }): T {
+  return res.data.data;
+}
+
+export const authApi = {
+  register: (email: string, password: string) =>
+    apiClient.post<Result<TokenResponse>>('/api/auth/register', { email, password }).then(unwrap),
+  login: (email: string, password: string) =>
+    apiClient.post<Result<TokenResponse>>('/api/auth/login', { email, password }).then(unwrap),
+  me: () => apiClient.get<Result<UserMeResponse>>('/api/auth/me').then(unwrap),
+};
+
+export const resumeApi = {
+  list: () => apiClient.get<Result<ResumeListItemResponse[]>>('/api/resumes').then(unwrap),
+  detail: (id: number) => apiClient.get<Result<ResumeDetailResponse>>(`/api/resumes/${id}`).then(unwrap),
+  upload: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return apiClient.post<Result<ResumeDetailResponse>>('/api/resumes/upload', form).then(unwrap);
+  },
+};
+
+export const interviewApi = {
+  start: (resumeId: number, targetRole: TargetRole) =>
+    apiClient.post<Result<StartInterviewResponse>>('/api/interviews/start', { resumeId, targetRole }).then(unwrap),
+  list: () => apiClient.get<Result<InterviewListItemResponse[]>>('/api/interviews').then(unwrap),
+  report: (sessionId: number) =>
+    apiClient.get<Result<InterviewReportResponse>>(`/api/interviews/${sessionId}/report`).then(unwrap),
+};
+
+export const walletApi = {
+  summary: () => apiClient.get<Result<WalletSummaryResponse>>('/api/wallet/summary').then(unwrap),
+  redeem: (code: string) =>
+    apiClient.post<Result<CdkeyRedeemResponse>>('/api/pay/cdkey/redeem', { code }).then(unwrap),
+};
+
+export function formatDateTime(value?: string | null): string {
+  if (!value) return '-';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString('zh-CN', { hour12: false });
+}
+
+export const ROLE_LABELS: Record<string, string> = {
+  Java_Backend: 'Java 后端开发',
+  AI_Agent: 'AI Agent / 大模型应用',
+};
+
+export const PARSE_STATUS_LABELS: Record<string, string> = {
+  PENDING: '排队解析中',
+  PARSING: '解析中',
+  SUCCESS: '解析完成',
+  FAILED: '解析失败',
+};
