@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
   Copy,
+  Download,
   FileText,
   History,
   Loader2,
+  MessageSquareText,
+  Plus,
   RefreshCw,
+  Sparkles,
   Square,
   UploadCloud,
-  AlertCircle,
-  Sparkles,
 } from 'lucide-react';
 import {
   PARSE_STATUS_LABELS,
@@ -34,9 +39,11 @@ import { useAuth } from '../context/AuthContext';
 import { MarkdownReport } from '../components/MarkdownReport';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
+const DIAGNOSIS_COST_CREDITS = 20;
 
 export default function WorkspacePage() {
-  const { refreshMe } = useAuth();
+  const navigate = useNavigate();
+  const { user, refreshMe } = useAuth();
   const { isStreaming, start, cancel } = useSseStream();
 
   const [resumes, setResumes] = useState<ResumeListItemResponse[]>([]);
@@ -45,12 +52,16 @@ export default function WorkspacePage() {
   const [jdText, setJdText] = useState('');
 
   const [uploading, setUploading] = useState(false);
+  const [uploadExpanded, setUploadExpanded] = useState(false);
+  const [leftTab, setLeftTab] = useState<'new' | 'history'>('new');
   const [dragActive, setDragActive] = useState(false);
   const [listLoading, setListLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const [report, setReport] = useState('');
   const [taskId, setTaskId] = useState<number | null>(null);
+  const [reportResumeId, setReportResumeId] = useState<number | null>(null);
+  const [reportRole, setReportRole] = useState<TargetRole>('Java_Backend');
   const [cached, setCached] = useState(false);
   const [done, setDone] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -168,6 +179,11 @@ export default function WorkspacePage() {
           if (!cancelled && !selectedHistoryRef.current) {
             setReport(detail.reportContent ?? '');
             setTaskId(detail.id);
+            setReportResumeId(detail.resumeId ?? latestSuccess.resumeId);
+            if (detail.targetRole === 'Java_Backend' || detail.targetRole === 'AI_Agent') {
+              setTargetRole(detail.targetRole);
+              setReportRole(detail.targetRole);
+            }
             setDone(true);
           }
         }
@@ -224,6 +240,10 @@ export default function WorkspacePage() {
   };
 
   const selectedResume = resumes.find((r) => r.id === selectedResumeId) ?? null;
+  const hasParsedResume = resumes.some((r) => r.parseStatus === 'SUCCESS');
+  const showDropZone = uploadExpanded || !hasParsedResume;
+  const lowBalance = user !== null && user.balanceCredits < DIAGNOSIS_COST_CREDITS;
+
   const canStart =
     !!selectedResume && selectedResume.parseStatus === 'SUCCESS' && !isStreaming && !uploading;
 
@@ -233,6 +253,8 @@ export default function WorkspacePage() {
     setError(null);
     setReport('');
     setTaskId(null);
+    setReportResumeId(selectedResume.id);
+    setReportRole(targetRole);
     setCached(false);
     setDone(false);
     setCopied(false);
@@ -285,13 +307,15 @@ export default function WorkspacePage() {
       const detail = await diagnosisApi.detail(item.taskId);
       setReport(detail.reportContent ?? '');
       setTaskId(detail.id);
+      setReportResumeId(detail.resumeId ?? item.resumeId);
       setCached(false);
       setDone(detail.status === 'SUCCESS');
-      if (reportBodyRef.current) reportBodyRef.current.scrollTop = 0;
       if (item.resumeId) setSelectedResumeId(item.resumeId);
       if (item.targetRole === 'Java_Backend' || item.targetRole === 'AI_Agent') {
         setTargetRole(item.targetRole);
+        setReportRole(item.targetRole);
       }
+      if (reportBodyRef.current) reportBodyRef.current.scrollTop = 0;
     } catch (err) {
       setError(err instanceof Error ? err.message : '加载历史诊断报告失败');
     } finally {
@@ -310,6 +334,58 @@ export default function WorkspacePage() {
     }
   };
 
+  const handleExportMarkdown = () => {
+    if (!report) return;
+    const roleLabel = (ROLE_LABELS[reportRole] || reportRole || '通用岗位').replace(
+      /[\\/:*?"<>|]+/g,
+      '-',
+    );
+    const blob = new Blob([report], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `简历诊断报告-${roleLabel}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleGoInterview = () => {
+    const resumeId = reportResumeId ?? selectedResumeId;
+    if (!resumeId) return;
+    navigate('/interview', { state: { resumeId, targetRole: reportRole } });
+  };
+
+  const reportSections = useMemo(() => {
+    if (!report) return [];
+    const list: string[] = [];
+    const regex = /^##[ \t]+(.+?)[ \t]*#*[ \t]*$/gm;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(report)) !== null) {
+      const title = match[1].replace(/#+\s*$/, '').trim();
+      if (title) list.push(title);
+    }
+    return list;
+  }, [report]);
+
+  const handleScrollToSection = (title: string, index: number) => {
+    const container = reportBodyRef.current;
+    if (!container) return;
+    const headings = Array.from(container.querySelectorAll('h2'));
+    const target =
+      headings.find((el) => el.textContent?.trim() === title) ?? headings[index];
+    if (!target) return;
+    container.scrollTo({
+      top:
+        container.scrollTop +
+        target.getBoundingClientRect().top -
+        container.getBoundingClientRect().top -
+        12,
+      behavior: 'smooth',
+    });
+  };
+
   const handleScrollJump = () => {
     const el = reportBodyRef.current;
     if (!el) return;
@@ -325,204 +401,284 @@ export default function WorkspacePage() {
     scrollMetrics.canScroll && (!scrollMetrics.nearBottom || scrollMetrics.scrolledFar);
 
   return (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)] lg:h-[calc(100vh-96px)] lg:items-stretch lg:overflow-hidden">
+    <div className="grid grid-cols-1 items-start gap-5 lg:h-[calc(100vh-96px)] lg:grid-cols-[380px_minmax(0,1fr)] lg:items-stretch lg:overflow-hidden">
       <div className="thin-scrollbar space-y-4 lg:h-full lg:overflow-y-auto lg:pr-1">
-        <section className="card-panel p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-ink">简历文件</h2>
-            <span className="text-xs text-faint">PDF · ≤ 5MB</span>
-          </div>
-
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (!uploading && !isStreaming) setDragActive(true);
-            }}
-            onDragLeave={() => setDragActive(false)}
-            onDrop={onDrop}
-            onClick={() => {
-              if (!uploading && !isStreaming) fileInputRef.current?.click();
-            }}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !uploading) fileInputRef.current?.click();
-            }}
-            className={`mt-3 cursor-pointer rounded-md border border-dashed px-4 py-6 text-center transition-colors ${
-              dragActive
-                ? 'border-brand bg-brand-soft'
-                : 'border-line bg-canvas hover:border-brand-border hover:bg-brand-soft/40'
-            } ${uploading || isStreaming ? 'pointer-events-none opacity-60' : ''}`}
+        <div className="flex rounded-xl border border-line/90 bg-white p-1 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
+          <button
+            type="button"
+            onClick={() => setLeftTab('new')}
+            className={`flex-1 rounded-lg py-2 text-xs font-medium transition-colors ${
+              leftTab === 'new'
+                ? 'bg-brand-soft font-semibold text-brand'
+                : 'text-muted hover:text-ink'
+            }`}
           >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/pdf,.pdf"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) void handleUpload(file);
-              }}
-            />
-            <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white text-brand shadow-sm">
-              {uploading ? <Loader2 size={18} className="animate-spin" /> : <UploadCloud size={18} />}
-            </div>
-            <p className="mt-2.5 text-sm font-medium text-ink">
-              {uploading ? '正在上传并解析简历...' : '拖拽 PDF 到此处，或点击上传'}
-            </p>
-            <p className="mt-1 text-xs text-faint">上传后自动解析简历结构与项目经历</p>
-          </div>
+            新建诊断
+          </button>
+          <button
+            type="button"
+            onClick={() => setLeftTab('history')}
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-medium transition-colors ${
+              leftTab === 'history'
+                ? 'bg-brand-soft font-semibold text-brand'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            <span>历史记录</span>
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold leading-none ${
+                leftTab === 'history' ? 'bg-brand text-white' : 'bg-canvas text-faint'
+              }`}
+            >
+              {history.length}
+            </span>
+          </button>
+        </div>
 
-          <div className="mt-4">
-            <div className="mb-2 flex items-center justify-between text-xs text-muted">
-              <span>历史简历</span>
-              <span>{resumes.length} 份</span>
-            </div>
-
-            {listLoading ? (
-              <div className="py-4 text-center text-xs text-faint">加载中...</div>
-            ) : resumes.length === 0 ? (
-              <div className="rounded-md border border-dashed border-line py-4 text-center text-xs text-faint">
-                暂无简历，请先上传一份 PDF
+        {leftTab === 'new' ? (
+          <>
+            <section className="card-panel overflow-hidden p-5">
+              <div className="-mx-5 -mt-5 mb-4 flex items-center justify-between border-b border-line bg-canvas/50 px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-ink">简历文件</h2>
+                <span className="text-xs text-faint">PDF · ≤ 5MB</span>
               </div>
-            ) : (
-              <ul className="max-h-[240px] space-y-1.5 overflow-y-auto pr-0.5">
-                {resumes.map((item) => {
-                  const active = item.id === selectedResumeId;
-                  const parsing = item.parseStatus === 'PENDING' || item.parseStatus === 'PARSING';
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedResumeId(item.id);
-                          if (parsing) pollResumeStatus(item.id);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2.5 text-left transition-colors ${
-                          active
-                            ? 'border-brand-border bg-brand-soft/70'
-                            : 'border-transparent bg-canvas hover:bg-canvas/60'
-                        }`}
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <FileText size={15} className={active ? 'text-brand' : 'text-faint'} />
-                          <span className="truncate text-xs font-medium text-ink" title={item.fileName}>
-                            {item.fileName}
-                          </span>
-                        </div>
-                        <span
-                          className={`flex shrink-0 items-center gap-1 text-[11px] ${
-                            item.parseStatus === 'SUCCESS'
-                              ? 'text-brand'
-                              : item.parseStatus === 'FAILED'
-                                ? 'text-red-600'
-                                : 'text-amber-600'
-                          }`}
-                        >
-                          {parsing && <Loader2 size={11} className="animate-spin" />}
-                          {item.parseStatus === 'SUCCESS' && <CheckCircle2 size={11} />}
-                          {PARSE_STATUS_LABELS[item.parseStatus] || item.parseStatus}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </section>
 
-        <section className="card-panel space-y-4 p-5">
-          <div>
-            <label className="mb-2 block text-sm font-semibold text-ink">目标岗位</label>
-            <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(ROLE_LABELS) as TargetRole[]).map((role) => (
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/pdf,.pdf"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void handleUpload(file);
+                }}
+              />
+
+              {showDropZone ? (
+                <div>
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (!uploading && !isStreaming) setDragActive(true);
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={onDrop}
+                    onClick={() => {
+                      if (!uploading && !isStreaming) fileInputRef.current?.click();
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !uploading) fileInputRef.current?.click();
+                    }}
+                    className={`cursor-pointer rounded-lg border border-dashed px-4 py-5 text-center transition-colors ${
+                      dragActive
+                        ? 'border-brand bg-brand-soft'
+                        : 'border-line bg-canvas hover:border-brand-border hover:bg-brand-soft/40'
+                    } ${uploading || isStreaming ? 'pointer-events-none opacity-60' : ''}`}
+                  >
+                    <div className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white text-brand shadow-sm">
+                      {uploading ? <Loader2 size={18} className="animate-spin" /> : <UploadCloud size={18} />}
+                    </div>
+                    <p className="mt-2.5 text-sm font-medium text-ink">
+                      {uploading ? '正在上传并解析简历...' : '拖拽 PDF 到此处，或点击上传'}
+                    </p>
+                    <p className="mt-1 text-xs text-faint">上传后自动解析简历结构与项目经历</p>
+                  </div>
+                  {hasParsedResume && (
+                    <button
+                      type="button"
+                      onClick={() => setUploadExpanded(false)}
+                      className="mt-2 flex items-center gap-1 text-xs text-faint hover:text-ink"
+                    >
+                      <ChevronDown size={13} className="rotate-180" /> 收起上传区
+                    </button>
+                  )}
+                </div>
+              ) : (
                 <button
-                  key={role}
                   type="button"
-                  onClick={() => setTargetRole(role)}
-                  className={`rounded-md border px-3 py-2.5 text-xs font-medium transition-colors ${
-                    targetRole === role
-                      ? 'border-brand bg-brand-soft text-brand'
-                      : 'border-line bg-white text-muted hover:border-brand-border hover:text-ink'
-                  }`}
+                  disabled={uploading || isStreaming}
+                  onClick={() => setUploadExpanded(true)}
+                  className="flex w-full items-center justify-between rounded-lg border border-dashed border-line bg-canvas px-3.5 py-2.5 text-xs font-medium text-muted transition-colors hover:border-brand-border hover:text-brand disabled:opacity-60"
                 >
-                  {ROLE_LABELS[role]}
-                  <span className="mt-0.5 block text-[11px] font-normal text-faint">{role}</span>
+                  <span className="flex items-center gap-1.5">
+                    {uploading ? <Loader2 size={13} className="animate-spin" /> : <Plus size={14} />}
+                    {uploading ? '正在上传并解析简历...' : '上传新 PDF 简历'}
+                  </span>
+                  <ChevronDown size={14} className="text-faint" />
                 </button>
-              ))}
+              )}
+
+              <div className="mt-4">
+                <div className="mb-2 flex items-center justify-between text-xs text-muted">
+                  <span>历史简历</span>
+                  <span>{resumes.length} 份</span>
+                </div>
+
+                {listLoading ? (
+                  <div className="py-4 text-center text-xs text-faint">加载中...</div>
+                ) : resumes.length === 0 ? (
+                  <div className="rounded-md border border-dashed border-line py-4 text-center text-xs text-faint">
+                    暂无简历，请先上传一份 PDF
+                  </div>
+                ) : (
+                  <ul className="thin-scrollbar max-h-[220px] space-y-1.5 overflow-y-auto pr-1">
+                    {resumes.map((item) => {
+                      const active = item.id === selectedResumeId;
+                      const parsing = item.parseStatus === 'PENDING' || item.parseStatus === 'PARSING';
+                      return (
+                        <li key={item.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedResumeId(item.id);
+                              if (parsing) pollResumeStatus(item.id);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
+                              active
+                                ? 'border-brand-border bg-brand-soft/70'
+                                : 'border-transparent bg-canvas hover:bg-canvas/60'
+                            }`}
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <FileText size={15} className={active ? 'text-brand' : 'text-faint'} />
+                              <span className="truncate text-xs font-medium text-ink" title={item.fileName}>
+                                {item.fileName}
+                              </span>
+                            </div>
+                            <span
+                              className={`flex shrink-0 items-center gap-1 text-[11px] ${
+                                item.parseStatus === 'SUCCESS'
+                                  ? 'text-brand'
+                                  : item.parseStatus === 'FAILED'
+                                    ? 'text-red-600'
+                                    : 'text-amber-600'
+                              }`}
+                            >
+                              {parsing && <Loader2 size={11} className="animate-spin" />}
+                              {item.parseStatus === 'SUCCESS' && <CheckCircle2 size={11} />}
+                              {PARSE_STATUS_LABELS[item.parseStatus] || item.parseStatus}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            </section>
+
+            <section className="card-panel space-y-4 p-5">
+              <div>
+                <label className="mb-2 block text-sm font-semibold text-ink">目标岗位</label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(ROLE_LABELS) as TargetRole[]).map((role) => (
+                    <button
+                      key={role}
+                      type="button"
+                      onClick={() => setTargetRole(role)}
+                      className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
+                        targetRole === role
+                          ? 'border-brand bg-brand-soft text-brand'
+                          : 'border-line bg-white text-muted hover:border-brand-border hover:text-ink'
+                      }`}
+                    >
+                      {ROLE_LABELS[role]}
+                      <span className="mt-0.5 block text-[11px] font-normal text-faint">{role}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-2 flex items-center justify-between">
+                  <label htmlFor="jd-text" className="text-sm font-semibold text-ink">
+                    岗位 JD 描述
+                  </label>
+                  <span className="text-xs text-faint">{jdText.length}/10000</span>
+                </div>
+                <textarea
+                  id="jd-text"
+                  rows={6}
+                  maxLength={10000}
+                  value={jdText}
+                  onChange={(e) => setJdText(e.target.value)}
+                  placeholder="粘贴目标岗位的职位描述（岗位职责 + 任职要求），诊断将围绕真实 JD 展开；留空则使用该岗位默认校招 JD。"
+                  className="input-field resize-y leading-relaxed"
+                />
+              </div>
+
+              <div className="rounded-lg bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
+                新诊断消耗 <strong className="text-ink">20 积分</strong>；相同简历、岗位与 JD 命中历史结果时{' '}
+                <strong className="text-brand">免费返回</strong>。
+              </div>
+
+              {isStreaming ? (
+                <button type="button" onClick={cancel} className="btn-secondary w-full py-2.5">
+                  <Square size={13} /> 停止生成（本次将自动退款）
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!canStart}
+                  onClick={() => void handleStartDiagnosis()}
+                  className="btn-primary w-full py-2.5"
+                >
+                  <Sparkles size={15} />
+                  {!selectedResume
+                    ? '请先上传或选择简历'
+                    : selectedResume.parseStatus !== 'SUCCESS'
+                      ? '等待简历解析完成后开始'
+                      : '开始简历诊断（20 积分）'}
+                </button>
+              )}
+
+              {lowBalance && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>当前可用积分不足 20，新诊断可能无法预扣积分。</span>
+                    <Link
+                      to="/wallet"
+                      className="shrink-0 font-medium text-amber-900 underline decoration-amber-300 underline-offset-2 hover:text-amber-700"
+                    >
+                      前往充值 →
+                    </Link>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-amber-700/90">
+                    提示：命中相同简历 + JD 历史缓存时仍可免费查看。
+                  </p>
+                </div>
+              )}
+            </section>
+          </>
+        ) : (
+          <section className="card-panel overflow-hidden p-5">
+            <div className="-mx-5 -mt-5 mb-3 flex items-center justify-between border-b border-line bg-canvas/50 px-5 py-3.5">
+              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                <History size={15} className="text-brand" /> 历史诊断记录
+              </h2>
+              <button
+                type="button"
+                onClick={() => void refreshHistory().catch(() => {})}
+                disabled={isStreaming || historyLoading}
+                title="刷新历史诊断列表"
+                className="rounded p-1 text-muted hover:bg-canvas hover:text-ink disabled:opacity-50"
+              >
+                <RefreshCw size={13} className={historyLoading ? 'animate-spin' : ''} />
+              </button>
             </div>
-          </div>
 
-          <div>
-            <div className="mb-2 flex items-center justify-between">
-              <label htmlFor="jd-text" className="text-sm font-semibold text-ink">
-                岗位 JD 描述
-              </label>
-              <span className="text-xs text-faint">{jdText.length}/10000</span>
-            </div>
-            <textarea
-              id="jd-text"
-              rows={7}
-              maxLength={10000}
-              value={jdText}
-              onChange={(e) => setJdText(e.target.value)}
-              placeholder="粘贴目标岗位的职位描述（岗位职责 + 任职要求），诊断将围绕真实 JD 展开；留空则使用该岗位默认校招 JD。"
-              className="input-field resize-y leading-relaxed"
-            />
-          </div>
+            <p className="mb-3 text-[11px] text-faint">点击任意记录，右侧立即回显完整诊断报告</p>
 
-          <div className="rounded-md bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
-            新诊断消耗 <strong className="text-ink">20 积分</strong>；相同简历、岗位与 JD 命中历史结果时{' '}
-            <strong className="text-brand">免费返回</strong>。
-          </div>
-
-          {isStreaming ? (
-            <button type="button" onClick={cancel} className="btn-secondary w-full py-2.5">
-              <Square size={13} /> 停止生成（本次将自动退款）
-            </button>
-          ) : (
-            <button
-              type="button"
-              disabled={!canStart}
-              onClick={() => void handleStartDiagnosis()}
-              className="btn-primary w-full py-2.5"
-            >
-              <Sparkles size={15} />
-              {!selectedResume
-                ? '请先上传或选择简历'
-                : selectedResume.parseStatus !== 'SUCCESS'
-                  ? '等待简历解析完成后开始'
-                  : '开始简历诊断（20 积分）'}
-            </button>
-          )}
-        </section>
-
-        <section className="card-panel p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-              <History size={15} className="text-brand" /> 历史诊断记录
-            </h2>
-            <button
-              type="button"
-              onClick={() => void refreshHistory().catch(() => {})}
-              disabled={isStreaming || historyLoading}
-              title="刷新历史诊断列表"
-              className="rounded p-1 text-muted hover:bg-canvas hover:text-ink disabled:opacity-50"
-            >
-              <RefreshCw size={13} className={historyLoading ? 'animate-spin' : ''} />
-            </button>
-          </div>
-
-          <div className="mt-3">
             {historyLoading ? (
-              <p className="py-4 text-center text-xs text-faint">加载中...</p>
+              <p className="py-6 text-center text-xs text-faint">加载中...</p>
             ) : history.length === 0 ? (
-              <p className="rounded-md border border-dashed border-line py-4 text-center text-xs text-faint">
+              <p className="rounded-md border border-dashed border-line py-5 text-center text-xs text-faint">
                 暂无历史诊断，完成一次诊断后将自动保存在这里
               </p>
             ) : (
-              <ul className="max-h-[300px] space-y-1.5 overflow-y-auto pr-0.5">
+              <ul className="space-y-2">
                 {history.map((item) => {
                   const active = taskId === item.taskId && !!report;
                   return (
@@ -532,10 +688,10 @@ export default function WorkspacePage() {
                         disabled={isStreaming || detailLoading}
                         onClick={() => void handleSelectHistory(item)}
                         title={item.jdPreview}
-                        className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                        className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
                           active
                             ? 'border-brand-border bg-brand-soft/70'
-                            : 'border-transparent bg-canvas hover:bg-canvas/60'
+                            : 'border-transparent bg-canvas hover:bg-canvas/70'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -556,7 +712,7 @@ export default function WorkspacePage() {
                                 : '进行中'}
                           </span>
                         </div>
-                        <div className="mt-1 truncate text-[11px] text-faint">
+                        <div className="mt-1 text-[11px] text-faint">
                           {ROLE_LABELS[item.targetRole] || item.targetRole} · {formatDateTime(item.createdAt)}
                         </div>
                         <div className="mt-1 line-clamp-1 text-[11px] text-muted">JD：{item.jdPreview}</div>
@@ -566,47 +722,82 @@ export default function WorkspacePage() {
                 })}
               </ul>
             )}
-          </div>
-        </section>
+          </section>
+        )}
       </div>
 
       <section className="card-panel relative flex min-h-[680px] flex-col overflow-hidden lg:h-full lg:min-h-0">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-base font-semibold text-ink">简历诊断报告</h1>
-            {cached && (
-              <span className="rounded border border-brand-border bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">
-                命中缓存 · 免费
-              </span>
-            )}
-            {taskId && <span className="text-xs text-faint">任务 #{taskId}</span>}
-          </div>
+        <div className="shrink-0 border-b border-line bg-canvas/50 px-5 py-3.5 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-base font-semibold text-ink">简历诊断报告</h1>
+              {cached && (
+                <span className="rounded-md border border-brand-border bg-brand-soft px-2 py-0.5 text-xs font-medium text-brand">
+                  命中缓存 · 免费
+                </span>
+              )}
+              {taskId && <span className="text-xs text-faint">任务 #{taskId}</span>}
+            </div>
 
-          <div className="flex items-center gap-2">
-            {isStreaming && (
-              <span className="flex items-center gap-1.5 text-xs text-brand">
-                <Loader2 size={13} className="animate-spin" /> 正在生成报告...
-              </span>
-            )}
-            {!isStreaming && detailLoading && (
-              <span className="flex items-center gap-1.5 text-xs text-muted">
-                <Loader2 size={13} className="animate-spin" /> 正在加载历史报告...
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => void handleCopy()}
-              disabled={!report}
-              className="btn-secondary px-3 py-1.5 text-xs"
-            >
-              {copied ? <CheckCircle2 size={13} className="text-brand" /> : <Copy size={13} />}
-              {copied ? '已复制' : '一键复制'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isStreaming && (
+                <span className="mr-1 flex items-center gap-1.5 text-xs text-brand">
+                  <Loader2 size={13} className="animate-spin" /> 正在生成报告...
+                </span>
+              )}
+              {!isStreaming && detailLoading && (
+                <span className="mr-1 flex items-center gap-1.5 text-xs text-muted">
+                  <Loader2 size={13} className="animate-spin" /> 正在加载历史报告...
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={handleExportMarkdown}
+                disabled={!report}
+                className="btn-secondary px-2.5 py-1.5 text-xs"
+              >
+                <Download size={13} /> 导出 Markdown
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopy()}
+                disabled={!report}
+                className="btn-secondary px-2.5 py-1.5 text-xs"
+              >
+                {copied ? <CheckCircle2 size={13} className="text-brand" /> : <Copy size={13} />}
+                {copied ? '已复制' : '一键复制'}
+              </button>
+              <button
+                type="button"
+                onClick={handleGoInterview}
+                disabled={!report || (!reportResumeId && !selectedResumeId) || isStreaming}
+                className="inline-flex items-center gap-1.5 rounded-md bg-brand px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-brand-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <MessageSquareText size={13} /> 去模拟面试
+              </button>
+            </div>
           </div>
         </div>
 
+        {report && done && !isStreaming && reportSections.length > 0 && (
+          <div className="thin-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line bg-white px-5 py-2 sm:px-6">
+            <span className="shrink-0 text-xs text-faint">章节：</span>
+            {reportSections.map((title, idx) => (
+              <button
+                key={`${title}-${idx}`}
+                type="button"
+                title={title}
+                onClick={() => handleScrollToSection(title, idx)}
+                className="max-w-[220px] shrink-0 truncate rounded-md px-2.5 py-1 text-xs text-muted transition-colors hover:bg-canvas hover:text-brand"
+              >
+                {title}
+              </button>
+            ))}
+          </div>
+        )}
+
         {error && (
-          <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+          <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
             <AlertCircle size={15} className="mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>
@@ -617,38 +808,100 @@ export default function WorkspacePage() {
           onScroll={syncScrollMetrics}
           className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8"
         >
-          {report ? (
+          {isStreaming && !report.trim() ? (
+            <div>
+              <div className="flex items-center gap-2.5 text-sm font-medium text-ink">
+                <Loader2 size={16} className="animate-spin text-brand" />
+                正在检索岗位高频考点知识库，AI 诊断即将开始...
+              </div>
+              <p className="mt-2 text-xs text-muted">
+                正在匹配目标岗位考点并组装简历上下文，首字输出后将实时流式呈现。
+              </p>
+              <div className="mt-8 space-y-6 animate-pulse">
+                <div className="space-y-3">
+                  <div className="h-5 w-1/3 rounded bg-line/80" />
+                  <div className="h-3.5 w-full rounded bg-line/50" />
+                  <div className="h-3.5 w-11/12 rounded bg-line/50" />
+                  <div className="h-3.5 w-4/5 rounded bg-line/50" />
+                </div>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-3 rounded-xl border border-line/70 bg-canvas/60 p-4">
+                    <div className="h-4 w-1/2 rounded bg-line/70" />
+                    <div className="h-3.5 w-full rounded bg-line/50" />
+                    <div className="h-3.5 w-5/6 rounded bg-line/50" />
+                  </div>
+                  <div className="space-y-3 rounded-xl border border-line/70 bg-canvas/60 p-4">
+                    <div className="h-4 w-1/2 rounded bg-line/70" />
+                    <div className="h-3.5 w-full rounded bg-line/50" />
+                    <div className="h-3.5 w-5/6 rounded bg-line/50" />
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <div className="h-5 w-2/5 rounded bg-line/80" />
+                  <div className="h-3.5 w-full rounded bg-line/50" />
+                  <div className="h-3.5 w-3/4 rounded bg-line/50" />
+                </div>
+              </div>
+            </div>
+          ) : report ? (
             <>
               <MarkdownReport content={report} />
               {isStreaming && (
                 <span className="mt-1 inline-block h-4 w-1.5 animate-pulse bg-brand align-middle" />
               )}
               {done && !isStreaming && (
-                <div className="mt-8 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
+                <div className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4 text-xs text-muted">
                   <span>报告已生成完毕，积分余额已自动刷新。</span>
-                  <span>满意这份报告？前往「模拟面试」让面试官深挖你的项目。</span>
+                  <button
+                    type="button"
+                    onClick={handleGoInterview}
+                    className="font-medium text-brand hover:underline"
+                  >
+                    满意这份报告？前往「模拟面试」深挖项目 →
+                  </button>
                 </div>
               )}
             </>
           ) : (
             <div className="flex h-full min-h-[480px] flex-col items-center justify-center text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-line bg-canvas text-faint">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-line bg-canvas text-faint">
                 <FileText size={22} />
               </div>
               <h3 className="mt-4 text-sm font-medium text-ink">
-                {isStreaming
-                  ? '模型正在读取简历与岗位知识库...'
-                  : detailLoading
-                    ? '正在加载历史诊断报告...'
-                    : taskId !== null
-                      ? `任务 #${taskId} 未生成完整报告（失败任务积分已自动退回）`
-                      : '诊断报告将在这里实时呈现'}
+                {detailLoading
+                  ? '正在加载历史诊断报告...'
+                  : taskId !== null
+                    ? `任务 #${taskId} 未生成完整报告（失败任务积分已自动退回）`
+                    : '诊断报告将在这里实时呈现'}
               </h3>
-              {!isStreaming && !detailLoading && taskId === null && (
+              {!detailLoading && taskId === null && (
                 <p className="mt-2 max-w-sm text-xs leading-6 text-muted">
                   在左侧选择一份已解析完成的 PDF 简历、目标岗位并粘贴 JD，点击「开始简历诊断」即可获取岗位匹配度、问题定位与 STAR 改写建议。
                 </p>
               )}
+
+              <div className="mt-7 flex flex-wrap items-center justify-center gap-2">
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2 text-xs text-muted">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand">
+                    1
+                  </span>
+                  上传 PDF
+                </div>
+                <span className="text-xs text-faint">→</span>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2 text-xs text-muted">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand">
+                    2
+                  </span>
+                  粘贴 JD 诊断
+                </div>
+                <span className="text-xs text-faint">→</span>
+                <div className="flex items-center gap-2 rounded-lg border border-line bg-canvas/60 px-3 py-2 text-xs text-muted">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-brand-soft text-[11px] font-semibold text-brand">
+                    3
+                  </span>
+                  6 轮深挖模拟面试
+                </div>
+              </div>
             </div>
           )}
         </div>
