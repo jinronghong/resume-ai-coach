@@ -23,6 +23,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.IIOImage;
@@ -59,6 +60,7 @@ public class ResumeService {
     private final ResumeParseService resumeParseService;
     private final ObjectMapper objectMapper;
     private final RestClient qwenRestClient;
+    private final String qwenBaseUrl;
     private final String vlModel;
 
     public ResumeService(ResumeMapper resumeMapper,
@@ -66,7 +68,7 @@ public class ResumeService {
                          ResumeParseService resumeParseService,
                          ObjectMapper objectMapper,
                          AiProviderProperties aiProviderProperties,
-                         @Value("${ai.providers.qwen.vl-model:qwen-vl-plus}") String vlModel) {
+                         @Value("${ai.providers.qwen.vl-model:qwen3-vl-plus}") String vlModel) {
         this.resumeMapper = resumeMapper;
         this.fileStorageService = fileStorageService;
         this.resumeParseService = resumeParseService;
@@ -74,6 +76,7 @@ public class ResumeService {
         this.vlModel = vlModel;
 
         AiProviderProperties.Provider qwen = aiProviderProperties.getProviders().get("qwen");
+        this.qwenBaseUrl = qwen.getBaseUrl();
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout(Duration.ofSeconds(10));
         requestFactory.setReadTimeout(Duration.ofSeconds(120));
@@ -108,13 +111,13 @@ public class ResumeService {
             throw new BizException("文件读取失败");
         }
 
-        String rawText = extractPdfText(bytes);
         String fileHash = HashUtil.sha256Hex(bytes);
-
         ResumeDocument existing = resumeMapper.findSuccessByUserIdAndHash(userId, fileHash);
         if (existing != null) {
             return toDetailResponse(existing);
         }
+
+        String rawText = extractPdfText(bytes);
 
         String storagePath;
         try {
@@ -231,15 +234,16 @@ public class ResumeService {
                 ));
             }
 
+            imageContents.add(Map.of("type", "text", "text", OCR_SYSTEM_PROMPT));
             Map<String, Object> payload = Map.of(
                     "model", vlModel,
                     "messages", List.of(
-                            Map.of("role", "system", "content", OCR_SYSTEM_PROMPT),
                             Map.of("role", "user", "content", imageContents)
                     )
             );
+            String chatCompletionsUrl = qwenBaseUrl.replaceAll("/+$", "") + "/v1/chat/completions";
             JsonNode response = qwenRestClient.post()
-                    .uri("/v1/chat/completions")
+                    .uri(chatCompletionsUrl)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(payload)
                     .retrieve()
@@ -253,6 +257,9 @@ public class ResumeService {
             return cleanControlChars(ocrText);
         } catch (BizException e) {
             throw e;
+        } catch (RestClientResponseException e) {
+            log.error("Qwen-VL 视觉 OCR 上游返回错误, statusCode={}, body={}", e.getStatusCode(), e.getResponseBodyAsString());
+            throw new BizException("简历文字识别失败：视觉 OCR 服务返回异常（" + e.getStatusCode().value() + "），请稍后重试或用 Word/WPS 重新导出标准 PDF");
         } catch (Exception e) {
             log.error("Qwen-VL 视觉 OCR 调用失败", e);
             throw new BizException("简历文字识别失败：视觉 OCR 服务暂不可用，请稍后重试或用 Word/WPS 重新导出标准 PDF");
