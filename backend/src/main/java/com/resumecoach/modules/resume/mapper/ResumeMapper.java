@@ -22,14 +22,21 @@ public interface ResumeMapper {
 
     @Select("SELECT " + COLUMNS + " FROM resume_documents " +
             "WHERE user_id = #{userId} AND file_hash = #{fileHash} AND parse_status = 'SUCCESS' " +
-            "ORDER BY id DESC LIMIT 1")
+            "AND deleted_at IS NULL ORDER BY id DESC LIMIT 1")
     ResumeDocument findSuccessByUserIdAndHash(@Param("userId") Long userId, @Param("fileHash") String fileHash);
 
     @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE id = #{id} AND user_id = #{userId}")
     ResumeDocument findByIdAndUserId(@Param("id") Long id, @Param("userId") Long userId);
 
-    @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE user_id = #{userId} ORDER BY created_at DESC, id DESC")
+    @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE user_id = #{userId} AND deleted_at IS NULL " +
+            "ORDER BY created_at DESC, id DESC")
     List<ResumeDocument> findByUserId(@Param("userId") Long userId);
+
+    @Update("UPDATE resume_documents SET deleted_at = NOW() WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL")
+    int softDelete(@Param("id") Long id, @Param("userId") Long userId);
+
+    @Select("SELECT id, file_name FROM resume_documents WHERE user_id = #{userId}")
+    List<ResumeDocument> findFileNamesByUserId(@Param("userId") Long userId);
 
     @Update("UPDATE resume_documents SET parse_status = #{status} WHERE id = #{id} AND user_id = #{userId}")
     int updateStatus(@Param("id") Long id, @Param("userId") Long userId, @Param("status") String status);

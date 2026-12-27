@@ -18,7 +18,11 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 @Service
 public class ResumeService {
@@ -107,6 +111,37 @@ public class ResumeService {
                 .toList();
     }
 
+    public void softDelete(Long userId, Long id) {
+        int updated = resumeMapper.softDelete(id, userId);
+        if (updated != 1) {
+            throw new BizException(404, "简历不存在或已删除");
+        }
+    }
+
+    public Map<Long, String> getFileNameMap(Long userId) {
+        Map<Long, String> names = new HashMap<>();
+        for (ResumeDocument doc : resumeMapper.findFileNamesByUserId(userId)) {
+            names.put(doc.getId(), doc.getFileName());
+        }
+        return names;
+    }
+
+    public ResumePdfFile getPdfFile(Long userId, Long resumeId) {
+        ResumeDocument doc = resumeMapper.findByIdAndUserId(resumeId, userId);
+        if (doc == null) {
+            throw new BizException(404, "简历不存在");
+        }
+        try {
+            byte[] bytes = Files.readAllBytes(Paths.get(doc.getOssUrl()));
+            return new ResumePdfFile(doc.getFileName(), bytes);
+        } catch (IOException | RuntimeException e) {
+            throw new BizException(404, "原始 PDF 文件不存在或已被清理");
+        }
+    }
+
+    public record ResumePdfFile(String fileName, byte[] bytes) {
+    }
+
     private String extractPdfText(byte[] bytes) {
         try (PDDocument document = Loader.loadPDF(bytes)) {
             if (document.getNumberOfPages() > MAX_PAGES) {
@@ -145,6 +180,6 @@ public class ResumeService {
                 // 非预期脏数据时不阻塞状态返回
             }
         }
-        return new ResumeDetailResponse(doc.getId(), doc.getFileName(), doc.getParseStatus(), structuredJson, doc.getCreatedAt());
+        return new ResumeDetailResponse(doc.getId(), doc.getFileName(), doc.getParseStatus(), structuredJson, doc.getRawText(), doc.getCreatedAt());
     }
 }

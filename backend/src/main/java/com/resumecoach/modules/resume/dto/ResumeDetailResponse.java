@@ -9,6 +9,7 @@ public record ResumeDetailResponse(
         String fileName,
         String parseStatus,
         JsonNode structuredJson,
+        String rawText,
         OffsetDateTime createdAt
 ) {
 }

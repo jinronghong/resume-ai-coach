@@ -11,7 +11,6 @@ import com.resumecoach.modules.diagnosis.dto.TimeoutTaskInfo;
 import com.resumecoach.modules.diagnosis.entity.DiagnosisTask;
 import com.resumecoach.modules.diagnosis.mapper.DiagnosisTaskMapper;
 import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
-import com.resumecoach.modules.resume.dto.ResumeListItemResponse;
 import com.resumecoach.modules.resume.service.ResumeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -200,14 +199,13 @@ public class DiagnosisService {
         if (task == null) {
             throw new BizException(404, "诊断任务不存在");
         }
-        return new DiagnosisTaskResponse(task.getId(), task.getResumeId(), task.getTargetRole(),
+        return new DiagnosisTaskResponse(task.getId(), task.getResumeId(), task.getTargetRole(), task.getJdText(),
                 task.getStatus(), task.getReportContent(), task.getModelUsed(), task.getCostCredits(), task.getCreatedAt());
     }
 
     public List<DiagnosisTaskSummaryResponse> listDiagnosisSummaries(Long userId) {
         List<DiagnosisTask> tasks = diagnosisTaskMapper.findByUserId(userId);
-        Map<Long, String> resumeNames = resumeService.list(userId).stream()
-                .collect(Collectors.toMap(ResumeListItemResponse::id, ResumeListItemResponse::fileName, (a, b) -> a));
+        Map<Long, String> resumeNames = resumeService.getFileNameMap(userId);
         return tasks.stream()
                 .map(t -> new DiagnosisTaskSummaryResponse(
                         t.getId(),

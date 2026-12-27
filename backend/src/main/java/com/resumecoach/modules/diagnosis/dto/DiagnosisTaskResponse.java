@@ -6,6 +6,7 @@ public record DiagnosisTaskResponse(
         Long id,
         Long resumeId,
         String targetRole,
+        String jdText,
         String status,
         String reportContent,
         String modelUsed,

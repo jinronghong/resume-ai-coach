@@ -26,6 +26,7 @@ export interface ResumeDetailResponse {
   fileName: string;
   parseStatus: string;
   structuredJson: unknown;
+  rawText: string | null;
   createdAt: string;
 }
 
@@ -117,6 +118,7 @@ export interface DiagnosisTaskResponse {
   id: number;
   resumeId: number;
   targetRole: string;
+  jdText: string | null;
   status: string;
   reportContent: string | null;
   modelUsed: string;
@@ -219,6 +221,25 @@ export const resumeApi = {
     const form = new FormData();
     form.append('file', file);
     return apiClient.post<Result<ResumeDetailResponse>>('/api/resumes/upload', form).then(unwrap);
+  },
+  remove: (id: number) => apiClient.delete<Result<null>>(`/api/resumes/${id}`).then(unwrap),
+  fetchPdfObjectUrl: async (id: number): Promise<string> => {
+    const token = getStoredToken();
+    const res = await fetch(`/api/resumes/${id}/file`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let message = `获取原始 PDF 失败（HTTP ${res.status}）`;
+      try {
+        const data = (await res.json()) as Result<unknown>;
+        if (data?.message) message = data.message;
+      } catch {
+        // 非 JSON 响应时保留默认错误提示
+      }
+      throw new Error(message);
+    }
+    const blob = await res.blob();
+    return URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
   },
 };
 

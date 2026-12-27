@@ -7,8 +7,10 @@ import {
   ArrowUp,
   CheckCircle2,
   ChevronDown,
+  ChevronUp,
   Copy,
   Download,
+  Eye,
   FileText,
   History,
   Loader2,
@@ -17,7 +19,9 @@ import {
   RefreshCw,
   Sparkles,
   Square,
+  Trash2,
   UploadCloud,
+  X,
 } from 'lucide-react';
 import {
   PARSE_STATUS_LABELS,
@@ -31,6 +35,7 @@ import type {
   DiagnosisDonePayload,
   DiagnosisErrorPayload,
   DiagnosisTaskSummaryResponse,
+  ResumeDetailResponse,
   ResumeListItemResponse,
   TargetRole,
 } from '../lib/api';
@@ -70,6 +75,21 @@ export default function WorkspacePage() {
   const [historyLoading, setHistoryLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const selectedHistoryRef = useRef(false);
+
+  const [reportJdText, setReportJdText] = useState<string | null>(null);
+  const [jdExpanded, setJdExpanded] = useState(false);
+  const [jdCopied, setJdCopied] = useState(false);
+
+  const [previewResume, setPreviewResume] = useState<ResumeListItemResponse | null>(null);
+  const [previewDetail, setPreviewDetail] = useState<ResumeDetailResponse | null>(null);
+  const [previewTab, setPreviewTab] = useState<'text' | 'pdf'>('text');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [pdfObjectUrl, setPdfObjectUrl] = useState<string | null>(null);
+  const [pdfLoading, setPdfLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [deletingResumeId, setDeletingResumeId] = useState<number | null>(null);
+  const pdfObjectUrlRef = useRef<string | null>(null);
+  const previewSessionRef = useRef(0);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollTimersRef = useRef<Map<number, number>>(new Map());
@@ -178,6 +198,8 @@ export default function WorkspacePage() {
           const detail = await diagnosisApi.detail(latestSuccess.taskId);
           if (!cancelled && !selectedHistoryRef.current) {
             setReport(detail.reportContent ?? '');
+            setReportJdText(detail.jdText);
+            setJdExpanded(false);
             setTaskId(detail.id);
             setReportResumeId(detail.resumeId ?? latestSuccess.resumeId);
             if (detail.targetRole === 'Java_Backend' || detail.targetRole === 'AI_Agent') {
@@ -203,6 +225,12 @@ export default function WorkspacePage() {
       timers.clear();
     };
   }, [pollResumeStatus]);
+
+  useEffect(() => {
+    return () => {
+      if (pdfObjectUrlRef.current) URL.revokeObjectURL(pdfObjectUrlRef.current);
+    };
+  }, []);
 
   const handleUpload = async (file: File) => {
     setError(null);
@@ -255,6 +283,9 @@ export default function WorkspacePage() {
     setTaskId(null);
     setReportResumeId(selectedResume.id);
     setReportRole(targetRole);
+    setReportJdText(jdText.trim() || null);
+    setJdExpanded(false);
+    setJdCopied(false);
     setCached(false);
     setDone(false);
     setCopied(false);
@@ -280,6 +311,10 @@ export default function WorkspacePage() {
             setTaskId(payload.taskId);
             setCached(payload.cached);
             setDone(true);
+            void diagnosisApi
+              .detail(payload.taskId)
+              .then((d) => setReportJdText(d.jdText))
+              .catch(() => {});
             void refreshMe();
             void refreshHistory().catch(() => {});
           } else if (event === 'error') {
@@ -306,6 +341,9 @@ export default function WorkspacePage() {
     try {
       const detail = await diagnosisApi.detail(item.taskId);
       setReport(detail.reportContent ?? '');
+      setReportJdText(detail.jdText);
+      setJdExpanded(false);
+      setJdCopied(false);
       setTaskId(detail.id);
       setReportResumeId(detail.resumeId ?? item.resumeId);
       setCached(false);
@@ -332,6 +370,107 @@ export default function WorkspacePage() {
     } catch {
       setError('复制失败，请手动选中报告文本复制');
     }
+  };
+
+  const revokePdfUrl = () => {
+    if (pdfObjectUrlRef.current) {
+      URL.revokeObjectURL(pdfObjectUrlRef.current);
+      pdfObjectUrlRef.current = null;
+    }
+    setPdfObjectUrl(null);
+  };
+
+  const closePreviewModal = () => {
+    previewSessionRef.current += 1;
+    revokePdfUrl();
+    setPreviewResume(null);
+    setPreviewDetail(null);
+    setPreviewError(null);
+  };
+
+  const openPreviewModal = async (item: ResumeListItemResponse) => {
+    const session = ++previewSessionRef.current;
+    revokePdfUrl();
+    setPreviewResume(item);
+    setPreviewTab('text');
+    setPreviewDetail(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const detail = await resumeApi.detail(item.id);
+      if (previewSessionRef.current === session) setPreviewDetail(detail);
+    } catch (err) {
+      if (previewSessionRef.current === session) {
+        setPreviewError(err instanceof Error ? err.message : '加载简历文本失败');
+      }
+    } finally {
+      if (previewSessionRef.current === session) setPreviewLoading(false);
+    }
+  };
+
+  const switchPreviewTab = async (tab: 'text' | 'pdf') => {
+    setPreviewTab(tab);
+    setPreviewError(null);
+    if (tab !== 'pdf' || pdfObjectUrlRef.current || !previewResume) return;
+    const session = previewSessionRef.current;
+    setPdfLoading(true);
+    try {
+      const url = await resumeApi.fetchPdfObjectUrl(previewResume.id);
+      if (previewSessionRef.current !== session) {
+        URL.revokeObjectURL(url);
+        return;
+      }
+      pdfObjectUrlRef.current = url;
+      setPdfObjectUrl(url);
+    } catch (err) {
+      if (previewSessionRef.current === session) {
+        setPreviewError(err instanceof Error ? err.message : '加载原始 PDF 失败');
+      }
+    } finally {
+      if (previewSessionRef.current === session) setPdfLoading(false);
+    }
+  };
+
+  const handleDeleteResume = async (item: ResumeListItemResponse) => {
+    const confirmed = window.confirm(
+      `确认删除简历「${item.fileName}」？\n删除后不再出现在上传列表，不影响已有历史诊断报告。`,
+    );
+    if (!confirmed) return;
+    setDeletingResumeId(item.id);
+    setError(null);
+    try {
+      await resumeApi.remove(item.id);
+      stopPolling(item.id);
+      const list = await resumeApi.list();
+      setResumes(list);
+      if (selectedResumeId === item.id) {
+        const next = list.find((r) => r.parseStatus === 'SUCCESS') ?? list[0] ?? null;
+        setSelectedResumeId(next ? next.id : null);
+      }
+      if (previewResume?.id === item.id) closePreviewModal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除简历失败');
+    } finally {
+      setDeletingResumeId(null);
+    }
+  };
+
+  const handleCopyJd = async () => {
+    if (!reportJdText) return;
+    try {
+      await navigator.clipboard.writeText(reportJdText);
+      setJdCopied(true);
+      window.setTimeout(() => setJdCopied(false), 2000);
+    } catch {
+      setError('复制 JD 失败，请手动选中复制');
+    }
+  };
+
+  const handleReuseJd = () => {
+    if (!reportJdText) return;
+    setTargetRole(reportRole);
+    setJdText(reportJdText);
+    setLeftTab('new');
   };
 
   const handleExportMarkdown = () => {
@@ -400,7 +539,10 @@ export default function WorkspacePage() {
   const showScrollJump =
     scrollMetrics.canScroll && (!scrollMetrics.nearBottom || scrollMetrics.scrolledFar);
 
+  const normalizedJdPreview = reportJdText ? reportJdText.replace(/\s+/g, ' ').trim() : '';
+
   return (
+    <>
     <div className="grid grid-cols-1 items-start gap-5 lg:h-[calc(100vh-96px)] lg:grid-cols-[380px_minmax(0,1fr)] lg:items-stretch lg:overflow-hidden">
       <div className="thin-scrollbar space-y-4 lg:h-full lg:overflow-y-auto lg:pr-1">
         <div className="flex rounded-xl border border-line/90 bg-white p-1 shadow-[0_1px_3px_rgba(15,23,42,0.04)]">
@@ -528,21 +670,24 @@ export default function WorkspacePage() {
                       const active = item.id === selectedResumeId;
                       const parsing = item.parseStatus === 'PENDING' || item.parseStatus === 'PARSING';
                       return (
-                        <li key={item.id}>
+                        <li
+                          key={item.id}
+                          className={`flex items-center gap-1 rounded-lg border transition-colors ${
+                            active
+                              ? 'border-brand-border bg-brand-soft/70'
+                              : 'border-transparent bg-canvas hover:bg-canvas/60'
+                          }`}
+                        >
                           <button
                             type="button"
                             onClick={() => {
                               setSelectedResumeId(item.id);
                               if (parsing) pollResumeStatus(item.id);
                             }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left transition-colors ${
-                              active
-                                ? 'border-brand-border bg-brand-soft/70'
-                                : 'border-transparent bg-canvas hover:bg-canvas/60'
-                            }`}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 py-2 pl-3 text-left"
                           >
-                            <div className="flex min-w-0 items-center gap-2.5">
-                              <FileText size={15} className={active ? 'text-brand' : 'text-faint'} />
+                            <div className="flex min-w-0 items-center gap-2">
+                              <FileText size={15} className={`shrink-0 ${active ? 'text-brand' : 'text-faint'}`} />
                               <span className="truncate text-xs font-medium text-ink" title={item.fileName}>
                                 {item.fileName}
                               </span>
@@ -557,10 +702,38 @@ export default function WorkspacePage() {
                               }`}
                             >
                               {parsing && <Loader2 size={11} className="animate-spin" />}
-                              {item.parseStatus === 'SUCCESS' && <CheckCircle2 size={11} />}
                               {PARSE_STATUS_LABELS[item.parseStatus] || item.parseStatus}
                             </span>
                           </button>
+                          <div className="flex shrink-0 items-center gap-0.5 pr-2">
+                            <button
+                              type="button"
+                              title="预览简历（解析文本 / 原始 PDF）"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void openPreviewModal(item);
+                              }}
+                              className="rounded p-1.5 text-faint transition-colors hover:bg-white hover:text-brand"
+                            >
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="删除该简历（不影响已有历史报告）"
+                              disabled={deletingResumeId === item.id || isStreaming}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleDeleteResume(item);
+                              }}
+                              className="rounded p-1.5 text-faint transition-colors hover:bg-white hover:text-red-600 disabled:opacity-50"
+                            >
+                              {deletingResumeId === item.id ? (
+                                <Loader2 size={14} className="animate-spin" />
+                              ) : (
+                                <Trash2 size={14} />
+                              )}
+                            </button>
+                          </div>
                         </li>
                       );
                     })}
@@ -796,6 +969,53 @@ export default function WorkspacePage() {
           </div>
         )}
 
+        {reportJdText && (
+          <div className="shrink-0 border-b border-line bg-white px-5 py-2.5 sm:px-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setJdExpanded((v) => !v)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs"
+              >
+                <span className="shrink-0 font-medium text-ink">本次诊断 JD</span>
+                {!jdExpanded && (
+                  <span className="min-w-0 flex-1 truncate text-muted">
+                    {normalizedJdPreview.length > 60
+                      ? `${normalizedJdPreview.slice(0, 60)}…`
+                      : normalizedJdPreview}
+                  </span>
+                )}
+                {jdExpanded ? (
+                  <ChevronUp size={14} className="shrink-0 text-faint" />
+                ) : (
+                  <ChevronDown size={14} className="shrink-0 text-faint" />
+                )}
+              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyJd()}
+                  className="rounded-md border border-line px-2 py-1 text-[11px] text-muted transition-colors hover:border-brand-border hover:text-brand"
+                >
+                  {jdCopied ? '已复制' : '复制 JD'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleReuseJd}
+                  className="rounded-md border border-brand-border bg-brand-soft/60 px-2 py-1 text-[11px] font-medium text-brand transition-colors hover:bg-brand-soft"
+                >
+                  复用此 JD
+                </button>
+              </div>
+            </div>
+            {jdExpanded && (
+              <div className="thin-scrollbar mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-xs leading-6 text-ink">
+                {reportJdText}
+              </div>
+            )}
+          </div>
+        )}
+
         {error && (
           <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
             <AlertCircle size={15} className="mt-0.5 shrink-0" />
@@ -918,5 +1138,93 @@ export default function WorkspacePage() {
         )}
       </section>
     </div>
+
+    {previewResume && (
+      <div
+        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        onClick={closePreviewModal}
+      >
+        <div
+          className="flex max-h-[85vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-line bg-white shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex shrink-0 items-center justify-between gap-4 border-b border-line bg-canvas/50 px-5 py-3.5">
+            <div className="min-w-0">
+              <h3 className="truncate text-sm font-semibold text-ink">{previewResume.fileName}</h3>
+              <p className="mt-0.5 text-xs text-faint">核对提取后的文本是否完整，或查看原始 PDF 文件</p>
+            </div>
+            <button
+              type="button"
+              onClick={closePreviewModal}
+              title="关闭预览"
+              className="rounded-md p-1.5 text-muted hover:bg-white hover:text-ink"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="flex shrink-0 gap-2 border-b border-line px-5 py-2.5">
+            <button
+              type="button"
+              onClick={() => void switchPreviewTab('text')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                previewTab === 'text' ? 'bg-brand-soft text-brand' : 'text-muted hover:bg-canvas hover:text-ink'
+              }`}
+            >
+              解析文本核对
+            </button>
+            <button
+              type="button"
+              onClick={() => void switchPreviewTab('pdf')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                previewTab === 'pdf' ? 'bg-brand-soft text-brand' : 'text-muted hover:bg-canvas hover:text-ink'
+              }`}
+            >
+              原始 PDF 预览
+            </button>
+          </div>
+
+          {previewError && (
+            <div className="mx-5 mt-3 flex shrink-0 items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+              <AlertCircle size={14} className="mt-0.5 shrink-0" />
+              <span>{previewError}</span>
+            </div>
+          )}
+
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {previewTab === 'text' ? (
+              <div className="thin-scrollbar h-[62vh] overflow-y-auto p-5">
+                {previewLoading ? (
+                  <div className="flex items-center justify-center py-16 text-xs text-muted">
+                    <Loader2 size={16} className="mr-2 animate-spin" /> 正在加载解析文本...
+                  </div>
+                ) : previewDetail?.rawText ? (
+                  <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-7 text-ink">
+                    {previewDetail.rawText}
+                  </pre>
+                ) : (
+                  <p className="py-16 text-center text-xs text-faint">
+                    暂无解析文本（简历可能仍在解析中，或 PDF 未提取到有效文字）
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="bg-canvas">
+                {pdfLoading ? (
+                  <div className="flex h-[62vh] items-center justify-center text-xs text-muted">
+                    <Loader2 size={16} className="mr-2 animate-spin" /> 正在加载原始 PDF...
+                  </div>
+                ) : pdfObjectUrl ? (
+                  <iframe src={pdfObjectUrl} title="原始 PDF 预览" className="h-[62vh] w-full border-0 bg-white" />
+                ) : (
+                  <div className="py-16 text-center text-xs text-faint">PDF 文件暂未加载成功，请重试</div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

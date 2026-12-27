@@ -24,9 +24,12 @@ CREATE TABLE resume_documents (
     parse_status    VARCHAR(16) NOT NULL DEFAULT 'PENDING', -- PENDING/PARSING/SUCCESS/FAILED
     raw_text        TEXT,
     structured_json JSONB,
+    deleted_at      TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_resume_user_hash ON resume_documents(user_id, file_hash);
+-- 兼容存量数据库：已存在 resume_documents 表但无 deleted_at 字段时幂等补齐（软删除）
+ALTER TABLE resume_documents ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 
 -- 3. 简历诊断任务表（记录模型、Prompt 版本与 Token 消耗，支撑成本监控与缓存命中）
 CREATE TABLE diagnosis_tasks (
