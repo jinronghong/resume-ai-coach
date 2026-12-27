@@ -14,7 +14,9 @@ public record InterviewReportResponse(
         List<MessageItem> messages,
         String targetRole,
         String resumeFileName,
-        CurrentTopicInfo currentTopic
+        CurrentTopicInfo currentTopic,
+        String matchLevel,
+        String matchNote
 ) {
     public record MessageItem(
             String role,

@@ -60,6 +60,8 @@ export interface StartInterviewResponse {
   currentRound: number;
   maxRounds: number;
   costCredits: number;
+  matchLevel?: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  matchNote?: string | null;
 }
 
 export interface InterviewListItemResponse {
@@ -111,6 +113,8 @@ export interface InterviewReportResponse {
   targetRole: string;
   resumeFileName: string | null;
   currentTopic: CurrentTopicInfo | null;
+  matchLevel?: 'HIGH' | 'MEDIUM' | 'LOW' | null;
+  matchNote?: string | null;
 }
 
 export interface LedgerItemResponse {

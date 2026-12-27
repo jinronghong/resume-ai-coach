@@ -97,6 +97,7 @@ public class InterviewService {
             // 锁与事务已由 freeze 释放提交，此处生成追问树不含任何数据库事务或分布式锁
             String treeJson = generateQuestionTree(request.targetRole(), resume.structuredJson());
             String openingQuestion = extractOpeningQuestion(treeJson);
+            MatchInfo matchInfo = extractMatchInfo(treeJson);
 
             InterviewSession session = new InterviewSession();
             session.setUserId(userId);
@@ -118,7 +119,8 @@ public class InterviewService {
 
             creditBillingService.settle(userId, bizId, START_COST_CREDITS);
             settled = true;
-            return new StartInterviewResponse(sessionId, openingQuestion, 1, MAX_ROUNDS, START_COST_CREDITS);
+            return new StartInterviewResponse(sessionId, openingQuestion, 1, MAX_ROUNDS, START_COST_CREDITS,
+                    matchInfo.matchLevel(), matchInfo.matchNote());
         } catch (Exception e) {
             log.error("开启模拟面试失败, userId={}", userId, e);
             if (sessionId != null) {
@@ -209,9 +211,10 @@ public class InterviewService {
         JsonNode summaryReport = parseJsonQuietly(session.getSummaryReport());
         String resumeFileName = resumeService.getFileNameMap(userId)
                 .getOrDefault(session.getResumeId(), "简历 #" + session.getResumeId());
+        MatchInfo matchInfo = extractMatchInfo(session.getQuestionTreeJson());
         return new InterviewReportResponse(session.getId(), session.getStatus(), session.getCurrentRound(),
                 session.getMaxRounds(), summaryReport, messages, session.getTargetRole(), resumeFileName,
-                buildCurrentTopicInfo(session));
+                buildCurrentTopicInfo(session), matchInfo.matchLevel(), matchInfo.matchNote());
     }
 
     public List<InterviewListItemResponse> list(Long userId) {
@@ -365,6 +368,12 @@ public class InterviewService {
         } else {
             prompt.append("3. 这是第 6 轮最后一题，请在点评后输出简短的面试收尾总结，不要再提出新的追问。\n");
         }
+        MatchInfo matchInfo = extractMatchInfo(session.getQuestionTreeJson());
+        if ("LOW".equals(matchInfo.matchLevel())) {
+            String note = matchInfo.matchNote() != null ? matchInfo.matchNote() : "简历与目标岗位相关性较低";
+            prompt.append("【跨行/转岗考察模式】当前候选人简历与目标岗位跨度较大（").append(note)
+                    .append("）。请保持专业温和但客观严谨的面试官态度，重点考察可迁移能力、目标岗位实战拆解与核心基础，不要生硬拷打简历中与目标岗位完全无关的领域细节。");
+        }
         return prompt.toString();
     }
 
@@ -460,7 +469,14 @@ public class InterviewService {
                     + "strengths（字符串数组，亮点）、weaknesses（字符串数组，薄弱点清单）、"
                     + "referenceAnswers（数组，每项含 topic 与 answer 参考高分答法）、suggestions（字符串数组，2 周改进建议）。"
                     + "仅输出合法 JSON 对象，不要 Markdown 代码块标记或额外解释。";
-            String reportUserPrompt = "目标岗位：" + targetRole + "\n候选人已回答轮次与对话如下：\n" + transcript + lastReplySection;
+            String reportUserPromptBase = "目标岗位：" + targetRole + "\n候选人已回答轮次与对话如下：\n" + transcript + lastReplySection;
+            MatchInfo matchInfo = session != null ? extractMatchInfo(session.getQuestionTreeJson()) : new MatchInfo(null, null);
+            String crossRoleHint = "";
+            if ("LOW".equals(matchInfo.matchLevel())) {
+                String note = matchInfo.matchNote() != null ? matchInfo.matchNote() : "简历与目标岗位跨度较大";
+                crossRoleHint = "【跨行提示】本场属于跨行/转岗模拟面试（" + note + "），请在 suggestions 中给出针对性的跨行转岗补救路线与简历重构建议。\n";
+            }
+            final String reportUserPrompt = reportUserPromptBase + crossRoleHint;
 
             String raw = Mono.fromCallable(() -> resilientChatService.callWithFallback(reportSystemPrompt, reportUserPrompt))
                     .subscribeOn(Schedulers.boundedElastic())
@@ -518,6 +534,31 @@ public class InterviewService {
             return "请挑选你简历中最核心的一个项目，介绍它的业务背景、整体架构以及你本人负责的核心模块。";
         }
         return l1Question;
+    }
+
+    private MatchInfo extractMatchInfo(String treeJson) {
+        if (treeJson == null || treeJson.isBlank()) {
+            return new MatchInfo(null, null);
+        }
+        try {
+            JsonNode root = objectMapper.readTree(treeJson);
+            JsonNode levelNode = root == null ? null : root.get("matchLevel");
+            if (levelNode == null || !levelNode.isTextual()) {
+                return new MatchInfo(null, null);
+            }
+            String level = levelNode.asText().trim().toUpperCase();
+            if (!"HIGH".equals(level) && !"MEDIUM".equals(level) && !"LOW".equals(level)) {
+                return new MatchInfo(null, null);
+            }
+            JsonNode noteNode = root.get("matchNote");
+            String note = noteNode != null && noteNode.isTextual() ? noteNode.asText() : null;
+            return new MatchInfo(level, note);
+        } catch (Exception e) {
+            return new MatchInfo(null, null);
+        }
+    }
+
+    private record MatchInfo(String matchLevel, String matchNote) {
     }
 
     private String stripCodeFence(String content) {

@@ -5,6 +5,8 @@ public record StartInterviewResponse(
         String openingQuestion,
         Integer currentRound,
         Integer maxRounds,
-        Integer costCredits
+        Integer costCredits,
+        String matchLevel,
+        String matchNote
 ) {
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  AlertTriangle,
   CheckCircle2,
   Copy,
   Download,
@@ -297,6 +298,8 @@ export default function InterviewPage() {
   const isActive = reportData?.status === 'ACTIVE';
   const summary = reportData?.summaryReport ?? null;
   const currentTopic = reportData?.currentTopic ?? null;
+  const matchLevel = reportData?.matchLevel ?? null;
+  const matchNote = reportData?.matchNote ?? null;
   const activeSession = sessions.find((s) => s.id === activeSessionId);
   const headerRoleLabel = reportData
     ? getRoleDisplayName(reportData.targetRole)
@@ -528,6 +531,15 @@ export default function InterviewPage() {
             })}
           </div>
         </div>
+
+        {matchLevel === 'LOW' && matchNote && (
+          <div className="shrink-0 px-6 pt-4">
+            <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-lg px-3.5 py-2.5 text-xs flex items-start gap-2">
+              <AlertTriangle size={14} className="shrink-0 mt-0.5" />
+              <span>跨行/转岗模式：{matchNote}（如系误选目标岗位，可在左侧重新选择岗位后开启新一场面试）</span>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="mx-6 mt-4 shrink-0 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
