@@ -51,6 +51,7 @@ ai:
       base-url: https://dashscope.aliyuncs.com/compatible-mode
       api-key: ${QWEN_API_KEY}
       model: qwen-plus
+      vl-model: qwen-vl-plus
       temperature: 0.3
 
 mybatis:

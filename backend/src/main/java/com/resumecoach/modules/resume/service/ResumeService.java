@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.resumecoach.common.BizException;
 import com.resumecoach.common.HashUtil;
+import com.resumecoach.infra.ai.AiProviderProperties;
 import com.resumecoach.infra.storage.FileStorageService;
 import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
 import com.resumecoach.modules.resume.dto.ResumeListItemResponse;
@@ -12,37 +13,75 @@ import com.resumecoach.modules.resume.entity.ResumeDocument;
 import com.resumecoach.modules.resume.mapper.ResumeMapper;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.rendering.ImageType;
+import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 import org.springframework.web.multipart.MultipartFile;
 
+import javax.imageio.IIOImage;
+import javax.imageio.ImageIO;
+import javax.imageio.ImageWriteParam;
+import javax.imageio.ImageWriter;
+import javax.imageio.plugins.jpeg.JPEGImageWriteParam;
+import javax.imageio.stream.ImageOutputStream;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 
 @Service
 public class ResumeService {
 
+    private static final Logger log = LoggerFactory.getLogger(ResumeService.class);
+
     private static final long MAX_FILE_SIZE_BYTES = 5L * 1024 * 1024;
     private static final int MAX_PAGES = 5;
+    private static final String OCR_SYSTEM_PROMPT = "逐字准确提取简历全部文本与数字（含邮箱、手机号、日期、压测指标），保持阅读顺序，不要遗漏或改写任何内容，直接输出纯文本";
 
     private final ResumeMapper resumeMapper;
     private final FileStorageService fileStorageService;
     private final ResumeParseService resumeParseService;
     private final ObjectMapper objectMapper;
+    private final RestClient qwenRestClient;
+    private final String vlModel;
 
     public ResumeService(ResumeMapper resumeMapper,
                          FileStorageService fileStorageService,
                          ResumeParseService resumeParseService,
-                         ObjectMapper objectMapper) {
+                         ObjectMapper objectMapper,
+                         AiProviderProperties aiProviderProperties,
+                         @Value("${ai.providers.qwen.vl-model:qwen-vl-plus}") String vlModel) {
         this.resumeMapper = resumeMapper;
         this.fileStorageService = fileStorageService;
         this.resumeParseService = resumeParseService;
         this.objectMapper = objectMapper;
+        this.vlModel = vlModel;
+
+        AiProviderProperties.Provider qwen = aiProviderProperties.getProviders().get("qwen");
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout(Duration.ofSeconds(10));
+        requestFactory.setReadTimeout(Duration.ofSeconds(120));
+        this.qwenRestClient = RestClient.builder()
+                .baseUrl(qwen.getBaseUrl())
+                .defaultHeader("Authorization", "Bearer " + qwen.getApiKey())
+                .requestFactory(requestFactory)
+                .build();
     }
 
     public ResumeDetailResponse upload(Long userId, MultipartFile file) {
@@ -149,26 +188,99 @@ public class ResumeService {
             }
             PDFTextStripper stripper = new PDFTextStripper();
             stripper.setSortByPosition(true);
-            String raw = stripper.getText(document);
 
-            int brokenCharCount = 0;
+            String raw = "";
+            try {
+                raw = stripper.getText(document);
+            } catch (IOException e) {
+                log.warn("PDFBox 常规文本提取异常，将尝试视觉 OCR 兜底: {}", e.getMessage());
+            }
+
+            int brokenCount = 0;
             for (int i = 0; i < raw.length(); i++) {
                 char c = raw.charAt(i);
                 if (c == '\u0000' || c == '\uFFFD') {
-                    brokenCharCount++;
+                    brokenCount++;
                 }
             }
-            if (brokenCharCount > 5) {
-                throw new BizException("检测到该 PDF 存在字体编码损坏（可能导致数字或文字缺失），请用 Word/WPS 或浏览器打印为标准 PDF 后重新上传");
+            int validLen = raw.replaceAll("\\s+", "").length();
+            if (brokenCount <= 5 && validLen >= 50) {
+                // PostgreSQL TEXT/JSONB 不允许 0x00 字节，同时剔除 PDF 提取出的其他多余控制字符（保留换行和制表符）
+                return cleanControlChars(raw);
             }
 
-            // PostgreSQL TEXT/JSONB 不允许 0x00 字节，同时剔除 PDF 提取出的其他多余控制字符（保留换行和制表符）
-            return raw.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]", "");
+            log.warn("PDF 常规文本质量不达标（brokenCount={}, validLen={}），降级调用 Qwen-VL 视觉 OCR", brokenCount, validLen);
+            return extractByVisionOcr(document);
         } catch (BizException e) {
             throw e;
         } catch (IOException e) {
             throw new BizException("PDF 文件损坏或无法解析");
         }
+    }
+
+    private String extractByVisionOcr(PDDocument document) {
+        try {
+            PDFRenderer renderer = new PDFRenderer(document);
+            List<Map<String, Object>> imageContents = new ArrayList<>();
+            for (int pageIndex = 0; pageIndex < document.getNumberOfPages(); pageIndex++) {
+                BufferedImage image = renderer.renderImageWithDPI(pageIndex, 150, ImageType.RGB);
+                String base64 = encodeJpegBase64(image);
+                imageContents.add(Map.of(
+                        "type", "image_url",
+                        "image_url", Map.of("url", "data:image/jpeg;base64," + base64)
+                ));
+            }
+
+            Map<String, Object> payload = Map.of(
+                    "model", vlModel,
+                    "messages", List.of(
+                            Map.of("role", "system", "content", OCR_SYSTEM_PROMPT),
+                            Map.of("role", "user", "content", imageContents)
+                    )
+            );
+            JsonNode response = qwenRestClient.post()
+                    .uri("/v1/chat/completions")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(payload)
+                    .retrieve()
+                    .body(JsonNode.class);
+
+            String ocrText = response == null ? "" : response.path("choices").path(0).path("message").path("content").asText("");
+            if (ocrText.isBlank()) {
+                log.error("Qwen-VL 视觉 OCR 返回内容为空");
+                throw new BizException("简历文字识别结果为空，请确认 PDF 内容清晰后重新上传");
+            }
+            return cleanControlChars(ocrText);
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("Qwen-VL 视觉 OCR 调用失败", e);
+            throw new BizException("简历文字识别失败：视觉 OCR 服务暂不可用，请稍后重试或用 Word/WPS 重新导出标准 PDF");
+        }
+    }
+
+    private String encodeJpegBase64(BufferedImage image) throws IOException {
+        Iterator<ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
+        if (!writers.hasNext()) {
+            throw new IOException("当前环境不支持 JPEG 编码");
+        }
+        ImageWriter writer = writers.next();
+        try (ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
+            JPEGImageWriteParam param = new JPEGImageWriteParam(null);
+            param.setCompressionMode(ImageWriteParam.MODE_EXPLICIT);
+            param.setCompressionQuality(0.85f);
+            try (ImageOutputStream ios = ImageIO.createImageOutputStream(baos)) {
+                writer.setOutput(ios);
+                writer.write(null, new IIOImage(image, null, null), param);
+            } finally {
+                writer.dispose();
+            }
+            return Base64.getEncoder().encodeToString(baos.toByteArray());
+        }
+    }
+
+    private String cleanControlChars(String text) {
+        return text.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]", "");
     }
 
     private ResumeDetailResponse toDetailResponse(ResumeDocument doc) {
