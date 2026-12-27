@@ -2,11 +2,10 @@ package com.resumecoach.modules.resume.service;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.resumecoach.infra.ai.ResilientChatService;
 import com.resumecoach.modules.resume.mapper.ResumeMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
@@ -19,15 +18,15 @@ public class ResumeParseService {
 
     private static final Logger log = LoggerFactory.getLogger(ResumeParseService.class);
 
-    private final ChatClient deepseekChatClient;
+    private final ResilientChatService resilientChatService;
     private final ResumeMapper resumeMapper;
     private final ObjectMapper objectMapper;
     private final String promptTemplate;
 
-    public ResumeParseService(@Qualifier("deepseekChatClient") ChatClient deepseekChatClient,
+    public ResumeParseService(ResilientChatService resilientChatService,
                               ResumeMapper resumeMapper,
                               ObjectMapper objectMapper) throws IOException {
-        this.deepseekChatClient = deepseekChatClient;
+        this.resilientChatService = resilientChatService;
         this.resumeMapper = resumeMapper;
         this.objectMapper = objectMapper;
         this.promptTemplate = new ClassPathResource("prompts/resume_extract_v1.st")
@@ -38,11 +37,9 @@ public class ResumeParseService {
     public void parseAsync(Long resumeId, Long userId, String rawText) {
         try {
             resumeMapper.updateStatus(resumeId, userId, "PARSING");
-            String content = deepseekChatClient.prompt()
-                    .system(promptTemplate)
-                    .user(rawText == null || rawText.isBlank() ? "（简历未提取到文字内容）" : rawText)
-                    .call()
-                    .content();
+            String content = resilientChatService.callWithFallback(
+                    promptTemplate,
+                    rawText == null || rawText.isBlank() ? "（简历未提取到文字内容）" : rawText);
 
             String json = stripCodeFence(content);
             JsonNode jsonNode = objectMapper.readTree(json);

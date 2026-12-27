@@ -57,11 +57,13 @@ public class InterviewController {
         return Result.ok(interviewService.list(currentUserId()));
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 5, windowSeconds = 60)
     @PostMapping("/{sessionId}/finish")
     public Result<InterviewReportResponse> finishEarly(@PathVariable Long sessionId) {
         return Result.ok(interviewService.finishEarly(currentUserId(), sessionId));
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 3, windowSeconds = 60)
     @PostMapping("/{sessionId}/regenerate-report")
     public Result<InterviewReportResponse> regenerateReport(@PathVariable Long sessionId) {
         return Result.ok(interviewService.regenerateReport(currentUserId(), sessionId));

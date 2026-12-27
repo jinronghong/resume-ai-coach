@@ -25,9 +25,10 @@ public interface DiagnosisTaskMapper {
     int insert(DiagnosisTask task);
 
     @Select("SELECT " + COLUMNS + " FROM diagnosis_tasks " +
-            "WHERE resume_id = #{resumeId} AND jd_hash = #{jdHash} AND status = 'SUCCESS' AND user_id = #{userId} " +
+            "WHERE resume_id = #{resumeId} AND target_role = #{targetRole} AND jd_hash = #{jdHash} AND status = 'SUCCESS' AND user_id = #{userId} " +
             "ORDER BY id DESC LIMIT 1")
     DiagnosisTask findCachedSuccess(@Param("resumeId") Long resumeId,
+                                    @Param("targetRole") String targetRole,
                                     @Param("jdHash") String jdHash,
                                     @Param("userId") Long userId);
 

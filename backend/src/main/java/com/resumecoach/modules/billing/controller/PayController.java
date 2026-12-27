@@ -3,6 +3,8 @@ package com.resumecoach.modules.billing.controller;
 import com.resumecoach.common.BizException;
 import com.resumecoach.common.Result;
 import com.resumecoach.common.UserContext;
+import com.resumecoach.infra.ratelimit.LimitType;
+import com.resumecoach.infra.ratelimit.RateLimit;
 import com.resumecoach.modules.billing.dto.CdkeyRedeemRequest;
 import com.resumecoach.modules.billing.dto.CdkeyRedeemResponse;
 import com.resumecoach.modules.billing.service.CreditBillingService;
@@ -22,6 +24,7 @@ public class PayController {
         this.creditBillingService = creditBillingService;
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 10, windowSeconds = 60)
     @PostMapping("/cdkey/redeem")
     public Result<CdkeyRedeemResponse> redeem(@Valid @RequestBody CdkeyRedeemRequest request) {
         Long userId = UserContext.getUserId();

@@ -147,6 +147,14 @@ public class ResumeService {
         return toDetailResponse(document);
     }
 
+    public ResumeDetailResponse getActiveDetail(Long userId, Long resumeId) {
+        ResumeDocument document = resumeMapper.findActiveByIdAndUserId(resumeId, userId);
+        if (document == null) {
+            throw new BizException(404, "该简历不存在或已被删除，请重新选择有效简历");
+        }
+        return toDetailResponse(document);
+    }
+
     public List<ResumeListItemResponse> list(Long userId) {
         return resumeMapper.findByUserId(userId).stream()
                 .map(doc -> new ResumeListItemResponse(doc.getId(), doc.getFileName(), doc.getParseStatus(), doc.getCreatedAt()))

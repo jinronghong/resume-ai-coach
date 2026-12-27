@@ -33,6 +33,7 @@ public class AuthController {
         return Result.ok(new TokenResponse(authService.register(request)));
     }
 
+    @RateLimit(type = LimitType.IP, limit = 10, windowSeconds = 60)
     @PostMapping("/login")
     public Result<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
         return Result.ok(new TokenResponse(authService.login(request)));

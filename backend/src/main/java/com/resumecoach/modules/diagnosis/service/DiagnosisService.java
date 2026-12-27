@@ -66,7 +66,7 @@ public class DiagnosisService {
 
     public Flux<ServerSentEvent<Object>> streamDiagnosis(Long userId, DiagnosisStreamRequest request) {
         try {
-            ResumeDetailResponse resume = resumeService.getDetail(userId, request.resumeId());
+            ResumeDetailResponse resume = resumeService.getActiveDetail(userId, request.resumeId());
             if (!"SUCCESS".equals(resume.parseStatus())) {
                 throw new BizException("简历尚未解析成功，当前状态为 " + resume.parseStatus());
             }
@@ -77,7 +77,7 @@ public class DiagnosisService {
                     : request.jdText().trim();
             String jdHash = HashUtil.sha256Hex(jdText);
 
-            DiagnosisTask cached = diagnosisTaskMapper.findCachedSuccess(request.resumeId(), jdHash, userId);
+            DiagnosisTask cached = diagnosisTaskMapper.findCachedSuccess(request.resumeId(), targetRole, jdHash, userId);
             if (cached != null) {
                 return Flux.just(
                         sse("chunk", payloadOf("taskId", cached.getId(), "content", cached.getReportContent(), "cached", true)),

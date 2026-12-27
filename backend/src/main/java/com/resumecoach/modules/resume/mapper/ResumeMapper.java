@@ -28,6 +28,9 @@ public interface ResumeMapper {
     @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE id = #{id} AND user_id = #{userId}")
     ResumeDocument findByIdAndUserId(@Param("id") Long id, @Param("userId") Long userId);
 
+    @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE id = #{id} AND user_id = #{userId} AND deleted_at IS NULL")
+    ResumeDocument findActiveByIdAndUserId(@Param("id") Long id, @Param("userId") Long userId);
+
     @Select("SELECT " + COLUMNS + " FROM resume_documents WHERE user_id = #{userId} AND deleted_at IS NULL " +
             "ORDER BY created_at DESC, id DESC")
     List<ResumeDocument> findByUserId(@Param("userId") Long userId);

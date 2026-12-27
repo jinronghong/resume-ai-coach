@@ -19,7 +19,6 @@ import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
 import com.resumecoach.modules.resume.service.ResumeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.codec.ServerSentEvent;
@@ -56,7 +55,6 @@ public class InterviewService {
     private final ResumeService resumeService;
     private final CreditBillingService creditBillingService;
     private final ResilientChatService resilientChatService;
-    private final ChatClient deepseekChatClient;
     private final ObjectMapper objectMapper;
     private final Executor summaryExecutor;
     private final String treePrompt;
@@ -66,7 +64,6 @@ public class InterviewService {
                             ResumeService resumeService,
                             CreditBillingService creditBillingService,
                             ResilientChatService resilientChatService,
-                            @Qualifier("deepseekChatClient") ChatClient deepseekChatClient,
                             ObjectMapper objectMapper,
                             @Qualifier("resumeParseExecutor") Executor summaryExecutor) throws IOException {
         this.interviewSessionMapper = interviewSessionMapper;
@@ -74,7 +71,6 @@ public class InterviewService {
         this.resumeService = resumeService;
         this.creditBillingService = creditBillingService;
         this.resilientChatService = resilientChatService;
-        this.deepseekChatClient = deepseekChatClient;
         this.objectMapper = objectMapper;
         this.summaryExecutor = summaryExecutor;
         this.treePrompt = new ClassPathResource("prompts/interview_tree_v1.st")
@@ -82,7 +78,7 @@ public class InterviewService {
     }
 
     public StartInterviewResponse startInterview(Long userId, StartInterviewRequest request) {
-        ResumeDetailResponse resume = resumeService.getDetail(userId, request.resumeId());
+        ResumeDetailResponse resume = resumeService.getActiveDetail(userId, request.resumeId());
         if (!"SUCCESS".equals(resume.parseStatus())) {
             throw new BizException("简历尚未解析成功，无法开启模拟面试");
         }
@@ -261,6 +257,15 @@ public class InterviewService {
         if (!"FINISHED".equals(session.getStatus())) {
             throw new BizException("仅已结束的面试可重新生成复盘报告");
         }
+        JsonNode existingReport = parseJsonQuietly(session.getSummaryReport());
+        JsonNode existingScore = existingReport == null ? null : existingReport.get("overallScore");
+        boolean canRegenerate = existingReport == null
+                || existingReport.path("fallback").asBoolean(false)
+                || existingScore == null
+                || existingScore.isNull();
+        if (!canRegenerate) {
+            throw new BizException("当前复盘报告已完整生成，无需重复生成");
+        }
         String reportJson = generateSummaryReport(sessionId, userId, null);
         int updated = interviewSessionMapper.updateSummaryReport(sessionId, userId, reportJson);
         if (updated != 1) {
@@ -431,11 +436,9 @@ public class InterviewService {
                 String previousSummary = session != null && session.getHistorySummary() != null ? session.getHistorySummary() : "";
                 String rawHistory = olderMessages.stream().map(this::formatMessageLine).collect(Collectors.joining("\n"));
 
-                String compressed = deepseekChatClient.prompt()
-                        .system("你是面试记录摘要助手。请将输入的早期模拟面试内容压缩为不超过 200 字的中文摘要，保留已考察技术点、候选人技术薄弱点与亮点，只输出摘要正文，严禁超过 200 字。")
-                        .user("已有摘要：" + previousSummary + "\n待压缩早期记录：\n" + rawHistory)
-                        .call()
-                        .content();
+                String compressed = resilientChatService.callWithFallback(
+                        "你是面试记录摘要助手。请将输入的早期模拟面试内容压缩为不超过 200 字的中文摘要，保留已考察技术点、候选人技术薄弱点与亮点，只输出摘要正文，严禁超过 200 字。",
+                        "已有摘要：" + previousSummary + "\n待压缩早期记录：\n" + rawHistory);
                 if (compressed == null || compressed.isBlank()) {
                     return;
                 }

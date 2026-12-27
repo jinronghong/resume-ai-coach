@@ -3,6 +3,8 @@ package com.resumecoach.modules.resume.controller;
 import com.resumecoach.common.BizException;
 import com.resumecoach.common.Result;
 import com.resumecoach.common.UserContext;
+import com.resumecoach.infra.ratelimit.LimitType;
+import com.resumecoach.infra.ratelimit.RateLimit;
 import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
 import com.resumecoach.modules.resume.dto.ResumeListItemResponse;
 import com.resumecoach.modules.resume.service.ResumeService;
@@ -32,6 +34,7 @@ public class ResumeController {
         this.resumeService = resumeService;
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 10, windowSeconds = 60)
     @PostMapping("/upload")
     public Result<ResumeDetailResponse> upload(@RequestParam("file") MultipartFile file) {
         return Result.ok(resumeService.upload(currentUserId(), file));
