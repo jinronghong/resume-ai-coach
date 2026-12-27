@@ -43,6 +43,7 @@ import { useSseStream } from '../hooks/useSseStream';
 import { useAuth } from '../context/AuthContext';
 import { MarkdownReport } from '../components/MarkdownReport';
 import { RoleSelector } from '../components/RoleSelector';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DIAGNOSIS_COST_CREDITS = 20;
@@ -89,6 +90,7 @@ export default function WorkspacePage() {
   const [pdfLoading, setPdfLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [deletingResumeId, setDeletingResumeId] = useState<number | null>(null);
+  const [resumePendingDelete, setResumePendingDelete] = useState<ResumeListItemResponse | null>(null);
   const pdfObjectUrlRef = useRef<string | null>(null);
   const previewSessionRef = useRef(0);
 
@@ -438,10 +440,6 @@ export default function WorkspacePage() {
   };
 
   const handleDeleteResume = async (item: ResumeListItemResponse) => {
-    const confirmed = window.confirm(
-      `确认删除简历「${item.fileName}」？\n删除后不再出现在上传列表，不影响已有历史诊断报告。`,
-    );
-    if (!confirmed) return;
     setDeletingResumeId(item.id);
     setError(null);
     try {
@@ -458,6 +456,7 @@ export default function WorkspacePage() {
       setError(err instanceof Error ? err.message : '删除简历失败');
     } finally {
       setDeletingResumeId(null);
+      setResumePendingDelete(null);
     }
   };
 
@@ -729,7 +728,7 @@ export default function WorkspacePage() {
                               disabled={deletingResumeId === item.id || isStreaming}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void handleDeleteResume(item);
+                                setResumePendingDelete(item);
                               }}
                               className="rounded p-1.5 text-faint transition-colors hover:bg-white hover:text-red-600 disabled:opacity-50"
                             >
@@ -1217,6 +1216,19 @@ export default function WorkspacePage() {
         </div>
       </div>
     )}
+
+    <ConfirmDialog
+      open={resumePendingDelete !== null}
+      title="删除该份简历？"
+      description="删除后将不再显示在简历列表中，但不影响已生成的历史诊断报告。"
+      confirmText="确认删除"
+      variant="danger"
+      loading={deletingResumeId !== null}
+      onConfirm={() => {
+        if (resumePendingDelete) void handleDeleteResume(resumePendingDelete);
+      }}
+      onCancel={() => setResumePendingDelete(null)}
+    />
     </>
   );
 }

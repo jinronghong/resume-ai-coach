@@ -36,6 +36,7 @@ import { useSseStream } from '../hooks/useSseStream';
 import { useAuth } from '../context/AuthContext';
 import { MarkdownReport, cleanMarkdownContent } from '../components/MarkdownReport';
 import { RoleSelector } from '../components/RoleSelector';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 
 export default function InterviewPage() {
   const { refreshMe } = useAuth();
@@ -61,6 +62,8 @@ export default function InterviewPage() {
   const [regenerating, setRegenerating] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [hintOpen, setHintOpen] = useState(false);
+  const [finishConfirmOpen, setFinishConfirmOpen] = useState(false);
+  const [sessionPendingDelete, setSessionPendingDelete] = useState<InterviewListItemResponse | null>(null);
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const reportAnchorRef = useRef<HTMLDivElement>(null);
@@ -223,9 +226,6 @@ export default function InterviewPage() {
 
   const handleFinishEarly = async () => {
     if (!activeSessionId || finishing || isStreaming || reportData?.status !== 'ACTIVE') return;
-    if (!window.confirm('确认提前结束本场面试并生成复盘报告吗？已消耗的开场积分不予退还。')) {
-      return;
-    }
     setError(null);
     setFinishing(true);
     try {
@@ -236,6 +236,7 @@ export default function InterviewPage() {
       setError(err instanceof Error ? err.message : '提前结束面试失败，请稍后重试');
     } finally {
       setFinishing(false);
+      setFinishConfirmOpen(false);
     }
   };
 
@@ -256,10 +257,6 @@ export default function InterviewPage() {
 
   const handleDeleteSession = async (s: InterviewListItemResponse) => {
     if (deletingId !== null || isStreaming) return;
-    const confirmed = window.confirm(
-      `确认删除「${getRoleDisplayName(s.targetRole)}」的这场面试记录吗？删除后对话与复盘报告不可恢复。`,
-    );
-    if (!confirmed) return;
     setError(null);
     setDeletingId(s.id);
     try {
@@ -276,6 +273,7 @@ export default function InterviewPage() {
       setError(err instanceof Error ? err.message : '删除面试记录失败');
     } finally {
       setDeletingId(null);
+      setSessionPendingDelete(null);
     }
   };
 
@@ -309,6 +307,7 @@ export default function InterviewPage() {
   const headerResumeName = reportData?.resumeFileName ?? activeSession?.resumeFileName ?? null;
 
   return (
+    <>
     <div className="grid grid-cols-1 items-start gap-5 lg:h-[calc(100vh-96px)] lg:grid-cols-[320px_minmax(0,1fr)] lg:items-stretch lg:overflow-hidden">
       <div className="thin-scrollbar space-y-4 lg:h-full lg:overflow-y-auto lg:pr-1">
         <section className="card-panel space-y-4 overflow-hidden p-5">
@@ -437,7 +436,7 @@ export default function InterviewPage() {
                         type="button"
                         title="删除该面试记录"
                         disabled={isStreaming || deletingId !== null}
-                        onClick={() => void handleDeleteSession(s)}
+                        onClick={() => setSessionPendingDelete(s)}
                         className="mr-1.5 shrink-0 rounded p-1.5 text-faint transition-colors hover:bg-white hover:text-red-600 disabled:opacity-50"
                       >
                         {deletingId === s.id ? (
@@ -487,7 +486,7 @@ export default function InterviewPage() {
               {isActive && (
                 <button
                   type="button"
-                  onClick={() => void handleFinishEarly()}
+                  onClick={() => setFinishConfirmOpen(true)}
                   disabled={finishing || isStreaming || starting || loadingReport}
                   className="btn-secondary px-3 py-1 text-xs"
                 >
@@ -708,6 +707,30 @@ export default function InterviewPage() {
           ))}
       </section>
     </div>
+
+    <ConfirmDialog
+      open={finishConfirmOpen}
+      title="提前结束并生成复盘？"
+      description="确认提前结束本场模拟面试并立即生成复盘报告吗？已消耗的开场积分不予退还。"
+      confirmText="结束并复盘"
+      variant="default"
+      loading={finishing}
+      onConfirm={() => void handleFinishEarly()}
+      onCancel={() => setFinishConfirmOpen(false)}
+    />
+    <ConfirmDialog
+      open={sessionPendingDelete !== null}
+      title="删除该场面试记录？"
+      description="删除后该场对话记录与复盘报告将无法恢复，确认继续吗？"
+      confirmText="确认删除"
+      variant="danger"
+      loading={deletingId !== null}
+      onConfirm={() => {
+        if (sessionPendingDelete) void handleDeleteSession(sessionPendingDelete);
+      }}
+      onCancel={() => setSessionPendingDelete(null)}
+    />
+    </>
   );
 }
 
