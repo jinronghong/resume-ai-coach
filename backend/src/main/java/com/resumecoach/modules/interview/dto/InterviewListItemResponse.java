@@ -10,6 +10,8 @@ public record InterviewListItemResponse(
         Integer maxRounds,
         String status,
         Integer costCredits,
-        OffsetDateTime createdAt
+        OffsetDateTime createdAt,
+        String resumeFileName,
+        Integer overallScore
 ) {
 }

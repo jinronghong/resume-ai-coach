@@ -1,6 +1,7 @@
 package com.resumecoach.modules.interview.mapper;
 
 import com.resumecoach.modules.interview.entity.InterviewMessage;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -30,4 +31,8 @@ public interface InterviewMessageMapper {
             "AND session_id IN (SELECT id FROM interview_sessions WHERE id = #{sessionId} AND user_id = #{userId}) " +
             "ORDER BY id ASC")
     List<InterviewMessage> findBySessionId(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
+
+    @Delete("DELETE FROM interview_messages WHERE session_id = #{sessionId} " +
+            "AND session_id IN (SELECT id FROM interview_sessions WHERE id = #{sessionId} AND user_id = #{userId})")
+    int deleteBySessionIdAndUserId(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
 }

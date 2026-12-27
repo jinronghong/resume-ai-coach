@@ -71,6 +71,8 @@ export interface InterviewListItemResponse {
   status: string;
   costCredits: number;
   createdAt: string;
+  resumeFileName: string | null;
+  overallScore: number | null;
 }
 
 export interface InterviewMessageItem {
@@ -81,13 +83,22 @@ export interface InterviewMessageItem {
 }
 
 export interface InterviewSummaryReport {
-  overallScore?: number;
+  overallScore?: number | null;
+  fallback?: boolean;
   strengths?: string[];
   weaknesses?: string[];
   referenceAnswers?: Array<{ topic: string; answer: string }>;
   suggestions?: string[];
   summary?: string;
   [key: string]: unknown;
+}
+
+export interface CurrentTopicInfo {
+  topicIndex: number;
+  totalTopics: number;
+  projectName: string;
+  levelLabel: string;
+  keyPoints: string[];
 }
 
 export interface InterviewReportResponse {
@@ -97,6 +108,9 @@ export interface InterviewReportResponse {
   maxRounds: number;
   summaryReport: InterviewSummaryReport | null;
   messages: InterviewMessageItem[];
+  targetRole: string;
+  resumeFileName: string | null;
+  currentTopic: CurrentTopicInfo | null;
 }
 
 export interface LedgerItemResponse {
@@ -270,6 +284,12 @@ export const interviewApi = {
   list: () => apiClient.get<Result<InterviewListItemResponse[]>>('/api/interviews').then(unwrap),
   report: (sessionId: number) =>
     apiClient.get<Result<InterviewReportResponse>>(`/api/interviews/${sessionId}/report`).then(unwrap),
+  finishEarly: (sessionId: number) =>
+    apiClient.post<Result<InterviewReportResponse>>(`/api/interviews/${sessionId}/finish`).then(unwrap),
+  regenerateReport: (sessionId: number) =>
+    apiClient.post<Result<InterviewReportResponse>>(`/api/interviews/${sessionId}/regenerate-report`).then(unwrap),
+  remove: (sessionId: number) =>
+    apiClient.delete<Result<null>>(`/api/interviews/${sessionId}`).then(unwrap),
 };
 
 export const walletApi = {

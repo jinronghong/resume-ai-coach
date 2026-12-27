@@ -21,24 +21,18 @@ export function RoleSelector({ value, onChange, disabled = false }: RoleSelector
               type="button"
               disabled={disabled}
               onClick={() => onChange(preset.value)}
-              className={`rounded-lg border px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+              className={`flex flex-col items-start gap-1.5 rounded-lg border px-2.5 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                 active
                   ? 'border-brand bg-brand-soft text-brand'
                   : 'border-line bg-white text-muted hover:border-brand-border hover:text-ink'
               }`}
             >
-              <div className="flex items-center justify-between gap-1.5">
-                <span className="truncate text-xs font-medium">{preset.label}</span>
-                {preset.hasKb && (
-                  <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-normal leading-none ${
-                      active ? 'bg-brand/10 text-brand' : 'bg-canvas text-faint'
-                    }`}
-                  >
-                    含面经库
-                  </span>
-                )}
-              </div>
+              <span className="text-xs font-medium leading-5">{preset.label}</span>
+              {preset.hasKb && (
+                <span className="inline-flex rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-normal leading-none text-emerald-700">
+                  含面经库
+                </span>
+              )}
             </button>
           );
         })}

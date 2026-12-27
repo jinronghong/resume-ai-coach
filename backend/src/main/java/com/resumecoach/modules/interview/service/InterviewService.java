@@ -24,6 +24,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -205,23 +206,119 @@ public class InterviewService {
                 .stream()
                 .map(m -> new InterviewReportResponse.MessageItem(m.getRole(), m.getContent(), m.getRoundNo(), m.getCreatedAt()))
                 .toList();
-        JsonNode summaryReport = null;
-        if (session.getSummaryReport() != null && !session.getSummaryReport().isBlank()) {
-            try {
-                summaryReport = objectMapper.readTree(session.getSummaryReport());
-            } catch (IOException ignored) {
-                // 非预期脏数据时返回 null，不阻塞历史消息查询
-            }
-        }
+        JsonNode summaryReport = parseJsonQuietly(session.getSummaryReport());
+        String resumeFileName = resumeService.getFileNameMap(userId)
+                .getOrDefault(session.getResumeId(), "简历 #" + session.getResumeId());
         return new InterviewReportResponse(session.getId(), session.getStatus(), session.getCurrentRound(),
-                session.getMaxRounds(), summaryReport, messages);
+                session.getMaxRounds(), summaryReport, messages, session.getTargetRole(), resumeFileName,
+                buildCurrentTopicInfo(session));
     }
 
     public List<InterviewListItemResponse> list(Long userId) {
+        Map<Long, String> resumeNames = resumeService.getFileNameMap(userId);
         return interviewSessionMapper.findByUserId(userId).stream()
-                .map(s -> new InterviewListItemResponse(s.getId(), s.getResumeId(), s.getTargetRole(),
-                        s.getCurrentRound(), s.getMaxRounds(), s.getStatus(), s.getCostCredits(), s.getCreatedAt()))
+                .map(s -> {
+                    JsonNode reportNode = parseJsonQuietly(s.getSummaryReport());
+                    Integer overallScore = reportNode != null && reportNode.path("overallScore").isNumber()
+                            ? reportNode.path("overallScore").intValue() : null;
+                    return new InterviewListItemResponse(s.getId(), s.getResumeId(), s.getTargetRole(),
+                            s.getCurrentRound(), s.getMaxRounds(), s.getStatus(), s.getCostCredits(), s.getCreatedAt(),
+                            resumeNames.getOrDefault(s.getResumeId(), "简历 #" + s.getResumeId()), overallScore);
+                })
                 .toList();
+    }
+
+    public InterviewReportResponse finishEarly(Long userId, Long sessionId) {
+        InterviewSession session = interviewSessionMapper.findByIdAndUserId(sessionId, userId);
+        if (session == null) {
+            throw new BizException(404, "面试会话不存在");
+        }
+        if (!"ACTIVE".equals(session.getStatus())) {
+            throw new BizException("仅进行中的面试可以提前结束");
+        }
+        List<InterviewMessage> messages = interviewMessageMapper.findBySessionId(sessionId, userId);
+        boolean hasCandidateReply = messages.stream().anyMatch(m -> "CANDIDATE".equals(m.getRole()));
+        if (!hasCandidateReply) {
+            throw new BizException("请至少回答 1 道题后再提前结束生成复盘");
+        }
+
+        String reportJson = generateSummaryReport(sessionId, userId, null);
+        int updated = interviewSessionMapper.finishActiveWithReport(sessionId, userId, reportJson);
+        if (updated != 1) {
+            throw new BizException("会话状态已变更，请刷新后查看");
+        }
+        return getReport(userId, sessionId);
+    }
+
+    public InterviewReportResponse regenerateReport(Long userId, Long sessionId) {
+        InterviewSession session = interviewSessionMapper.findByIdAndUserId(sessionId, userId);
+        if (session == null) {
+            throw new BizException(404, "面试会话不存在");
+        }
+        if (!"FINISHED".equals(session.getStatus())) {
+            throw new BizException("仅已结束的面试可重新生成复盘报告");
+        }
+        String reportJson = generateSummaryReport(sessionId, userId, null);
+        int updated = interviewSessionMapper.updateSummaryReport(sessionId, userId, reportJson);
+        if (updated != 1) {
+            throw new BizException("复盘报告更新失败，请刷新后重试");
+        }
+        return getReport(userId, sessionId);
+    }
+
+    @Transactional
+    public void deleteSession(Long userId, Long sessionId) {
+        interviewMessageMapper.deleteBySessionIdAndUserId(sessionId, userId);
+        int deleted = interviewSessionMapper.deleteByIdAndUserId(sessionId, userId);
+        if (deleted != 1) {
+            throw new BizException(404, "面试会话不存在");
+        }
+    }
+
+    private JsonNode parseJsonQuietly(String json) {
+        if (json == null || json.isBlank()) {
+            return null;
+        }
+        try {
+            return objectMapper.readTree(json);
+        } catch (IOException ignored) {
+            // 非预期脏数据时返回 null，不阻塞历史查询
+            return null;
+        }
+    }
+
+    private InterviewReportResponse.CurrentTopicInfo buildCurrentTopicInfo(InterviewSession session) {
+        JsonNode root = parseJsonQuietly(session.getQuestionTreeJson());
+        JsonNode topics = root == null ? null : root.path("topics");
+        if (topics == null || !topics.isArray() || topics.isEmpty()) {
+            return null;
+        }
+        int topicCount = topics.size();
+        int maxRounds = session.getMaxRounds() == null || session.getMaxRounds() < 1 ? MAX_ROUNDS : session.getMaxRounds();
+        int round = session.getCurrentRound() == null ? 1 : Math.min(Math.max(session.getCurrentRound(), 1), maxRounds);
+        int topicIndex = (round - 1) % topicCount;
+        int levelIndex = Math.min((round - 1) / topicCount, 2);
+        String levelLabel = switch (levelIndex) {
+            case 0 -> "L1 核心落地";
+            case 1 -> "L2 边界与权衡";
+            default -> "L3 底层深挖";
+        };
+        JsonNode node = topics.get(topicIndex);
+        String projectName = node.path("projectName").asText("").trim();
+        if (projectName.isEmpty()) {
+            projectName = "核心项目";
+        }
+        List<String> keyPoints = new ArrayList<>();
+        JsonNode kpNode = node.path("keyPointsToCheck");
+        if (kpNode.isArray()) {
+            for (JsonNode item : kpNode) {
+                String text = item.asText("").trim();
+                if (!text.isEmpty()) {
+                    keyPoints.add(text);
+                }
+            }
+        }
+        return new InterviewReportResponse.CurrentTopicInfo(topicIndex, topicCount, projectName, levelLabel, keyPoints);
     }
 
     private ServerSentEvent<Object> completeReply(Long userId, Long sessionId, int round, int maxRounds, String reply) {
@@ -232,7 +329,7 @@ public class InterviewService {
         int nextRound = Math.min(round + 1, maxRounds);
 
         if (round >= maxRounds) {
-            String reportJson = generateSummaryReport(sessionId, userId, round, cleanReply);
+            String reportJson = generateSummaryReport(sessionId, userId, cleanReply);
             int updated = interviewSessionMapper.finishWithReport(sessionId, userId, nextRound, round, reportJson);
             if (updated == 1) {
                 interviewMessageMapper.insertForOwnedSession(sessionId, userId, "INTERVIEWER", cleanReply, nextRound);
@@ -257,8 +354,9 @@ public class InterviewService {
 
     private String buildInterviewerSystemPrompt(InterviewSession session, int round, int maxRounds) {
         StringBuilder prompt = new StringBuilder();
-        prompt.append("你是一名严谨、犀利的互联网技术面试官，正在面试「").append(session.getTargetRole())
-                .append("」岗位的候选人。当前是第 ").append(round).append("/").append(maxRounds).append(" 轮。\n")
+        prompt.append("你是一名拥有 10 年经验的「").append(session.getTargetRole())
+                .append("」资深面试官，风格严谨、追问犀利。正在面试该岗位的候选人，当前是第 ")
+                .append(round).append("/").append(maxRounds).append(" 轮。\n")
                 .append("要求：\n")
                 .append("1. 先用 2-4 句话对候选人刚才的回答做具体点评（指出亮点、技术遗漏或答非所问之处，严禁空泛夸奖）。\n")
                 .append("2. 结合【当前追问树节点】的核心考点与候选人的实际回答提出一个明确的追问，不要重复已问过的问题。\n");
@@ -343,30 +441,58 @@ public class InterviewService {
         });
     }
 
-    private String generateSummaryReport(Long sessionId, Long userId, int round, String lastReply) {
-        String fallback = objectNodeFallback(lastReply);
+    private String generateSummaryReport(Long sessionId, Long userId, String lastReply) {
+        String fallbackSummary = lastReply != null && !lastReply.isBlank()
+                ? lastReply
+                : "已记录本场面试对话。结构化复盘报告暂时生成失败，请点击「重新生成结构化复盘」重试。";
+        String fallback = objectNodeFallback(fallbackSummary);
         try {
+            InterviewSession session = interviewSessionMapper.findByIdAndUserId(sessionId, userId);
+            String targetRole = session != null ? session.getTargetRole() : "目标岗位";
             List<InterviewMessage> messages = interviewMessageMapper.findBySessionId(sessionId, userId);
             String transcript = messages.stream().map(this::formatMessageLine).collect(Collectors.joining("\n"));
-            String raw = Mono.fromCallable(() -> deepseekChatClient.prompt()
-                            .system("你是面试复盘专家。请根据整场模拟面试记录输出复盘报告 JSON：overallScore（0-100整数）、strengths（亮点数组）、weaknesses（薄弱点清单数组）、referenceAnswers（数组，每项含 topic 与 answer 参考高分答法）、suggestions（2周改进建议数组）。仅输出合法 JSON 对象，不要 Markdown 代码块标记。")
-                            .user("本场共 " + round + " 轮，最后一轮点评：" + lastReply + "\n完整面试记录：\n" + transcript)
-                            .call()
-                            .content())
+            String lastReplySection = lastReply != null && !lastReply.isBlank()
+                    ? "\n\n最后一轮收尾点评：\n" + lastReply : "";
+
+            String reportSystemPrompt = "你是拥有 10 年经验的面试复盘专家。请严格按候选人的实际回答质量打 overallScore（0-100 整数）："
+                    + "若候选人多次回答“不会/忘了”或答非所问，应如实打 0-40 分，绝不给同情及格分；回答扎实且量化清晰才可给高分。"
+                    + "必须返回完整 JSON 对象且包含全部字段：overallScore（0-100 整数）、summary（简明中文总评字符串）、"
+                    + "strengths（字符串数组，亮点）、weaknesses（字符串数组，薄弱点清单）、"
+                    + "referenceAnswers（数组，每项含 topic 与 answer 参考高分答法）、suggestions（字符串数组，2 周改进建议）。"
+                    + "仅输出合法 JSON 对象，不要 Markdown 代码块标记或额外解释。";
+            String reportUserPrompt = "目标岗位：" + targetRole + "\n候选人已回答轮次与对话如下：\n" + transcript + lastReplySection;
+
+            String raw = Mono.fromCallable(() -> resilientChatService.callWithFallback(reportSystemPrompt, reportUserPrompt))
                     .subscribeOn(Schedulers.boundedElastic())
-                    .timeout(Duration.ofSeconds(60))
+                    .timeout(Duration.ofSeconds(90))
                     .block();
-            JsonNode node = objectMapper.readTree(stripCodeFence(raw));
-            return node != null && node.isObject() ? objectMapper.writeValueAsString(node) : fallback;
+            String jsonText = extractJsonObject(stripCodeFence(raw));
+            JsonNode node = jsonText != null ? objectMapper.readTree(jsonText) : null;
+            if (node != null && node.isObject() && node.path("overallScore").isNumber()) {
+                return objectMapper.writeValueAsString(node);
+            }
+            log.warn("复盘报告返回非标准 JSON 或缺少数字评分, sessionId={}, rawPreview={}", sessionId,
+                    raw == null ? "null" : raw.substring(0, Math.min(raw.length(), 200)));
+            return fallback;
         } catch (Exception e) {
-            log.warn("生成复盘报告 JSON 失败，使用兜底报告, sessionId={}, reason={}", sessionId, e.getMessage());
+            log.warn("生成复盘报告 JSON 失败，使用降级标记报告, sessionId={}, reason={}", sessionId, e.getMessage());
             return fallback;
         }
     }
 
+    private String extractJsonObject(String text) {
+        if (text == null) {
+            return null;
+        }
+        int start = text.indexOf('{');
+        int end = text.lastIndexOf('}');
+        return start >= 0 && end > start ? text.substring(start, end + 1) : null;
+    }
+
     private String objectNodeFallback(String summary) {
         ObjectNode node = objectMapper.createObjectNode();
-        node.put("overallScore", 60);
+        node.putNull("overallScore");
+        node.put("fallback", true);
         node.put("summary", summary);
         return node.toString();
     }

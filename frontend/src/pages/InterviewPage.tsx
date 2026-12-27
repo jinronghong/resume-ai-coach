@@ -2,11 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
+  CheckCircle2,
+  Copy,
+  Download,
   Loader2,
   MessageSquareText,
   PlusCircle,
+  RefreshCw,
   Send,
   Square,
+  Trash2,
   Trophy,
 } from 'lucide-react';
 import {
@@ -28,7 +33,7 @@ import type {
 } from '../lib/api';
 import { useSseStream } from '../hooks/useSseStream';
 import { useAuth } from '../context/AuthContext';
-import { MarkdownReport } from '../components/MarkdownReport';
+import { MarkdownReport, cleanMarkdownContent } from '../components/MarkdownReport';
 import { RoleSelector } from '../components/RoleSelector';
 
 export default function InterviewPage() {
@@ -50,6 +55,11 @@ export default function InterviewPage() {
   const [starting, setStarting] = useState(false);
   const [loadingReport, setLoadingReport] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [finishing, setFinishing] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [hintOpen, setHintOpen] = useState(false);
 
   const chatContainerRef = useRef<HTMLDivElement>(null);
   const reportAnchorRef = useRef<HTMLDivElement>(null);
@@ -120,6 +130,11 @@ export default function InterviewPage() {
       }
     }
   }, [activeSessionId, reportData?.messages.length, isStreaming, loadingReport, streamingReply]);
+
+  const currentRound = reportData?.currentRound ?? 0;
+  useEffect(() => {
+    setHintOpen(false);
+  }, [activeSessionId, currentRound]);
 
   const handleSelectSession = async (sessionId: number) => {
     if (isStreaming || sessionId === activeSessionId) return;
@@ -205,6 +220,64 @@ export default function InterviewPage() {
     }
   };
 
+  const handleFinishEarly = async () => {
+    if (!activeSessionId || finishing || isStreaming || reportData?.status !== 'ACTIVE') return;
+    if (!window.confirm('确认提前结束本场面试并生成复盘报告吗？已消耗的开场积分不予退还。')) {
+      return;
+    }
+    setError(null);
+    setFinishing(true);
+    try {
+      const fresh = await interviewApi.finishEarly(activeSessionId);
+      setReportData(fresh);
+      await loadSessions().catch(() => {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '提前结束面试失败，请稍后重试');
+    } finally {
+      setFinishing(false);
+    }
+  };
+
+  const handleRegenerateReport = async () => {
+    if (!activeSessionId || regenerating || isStreaming || reportData?.status !== 'FINISHED') return;
+    setError(null);
+    setRegenerating(true);
+    try {
+      const fresh = await interviewApi.regenerateReport(activeSessionId);
+      setReportData(fresh);
+      await loadSessions().catch(() => {});
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '重新生成复盘报告失败，请稍后重试');
+    } finally {
+      setRegenerating(false);
+    }
+  };
+
+  const handleDeleteSession = async (s: InterviewListItemResponse) => {
+    if (deletingId !== null || isStreaming) return;
+    const confirmed = window.confirm(
+      `确认删除「${getRoleDisplayName(s.targetRole)}」的这场面试记录吗？删除后对话与复盘报告不可恢复。`,
+    );
+    if (!confirmed) return;
+    setError(null);
+    setDeletingId(s.id);
+    try {
+      await interviewApi.remove(s.id);
+      await loadSessions();
+      if (activeSessionId === s.id) {
+        sessionSwitchRef.current += 1;
+        setActiveSessionId(null);
+        setReportData(null);
+        setPendingAnswer(null);
+        setStreamingReply('');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '删除面试记录失败');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const scrollToReport = () => {
     const container = chatContainerRef.current;
     const anchor = reportAnchorRef.current;
@@ -219,13 +292,18 @@ export default function InterviewPage() {
     });
   };
 
-  const currentRound = reportData?.currentRound ?? 0;
   const maxRounds = reportData?.maxRounds ?? 6;
   const isFinished = reportData?.status === 'FINISHED';
-  const summary = reportData?.summaryReport;
+  const isActive = reportData?.status === 'ACTIVE';
+  const summary = reportData?.summaryReport ?? null;
+  const currentTopic = reportData?.currentTopic ?? null;
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
   const headerRoleLabel = reportData
-    ? getRoleDisplayName(sessions.find((s) => s.id === activeSessionId)?.targetRole || targetRole) || '模拟面试'
-    : getRoleDisplayName(targetRole) || '模拟面试';
+    ? getRoleDisplayName(reportData.targetRole)
+    : targetRole
+      ? getRoleDisplayName(targetRole)
+      : '模拟面试';
+  const headerResumeName = reportData?.resumeFileName ?? activeSession?.resumeFileName ?? null;
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:h-[calc(100vh-96px)] lg:grid-cols-[320px_minmax(0,1fr)] lg:items-stretch lg:overflow-hidden">
@@ -309,30 +387,63 @@ export default function InterviewPage() {
                 const active = s.id === activeSessionId;
                 return (
                   <li key={s.id}>
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() => void handleSelectSession(s.id)}
-                      className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                    <div
+                      className={`flex items-center gap-1 rounded-lg border transition-colors ${
                         active
                           ? 'border-brand-border bg-brand-soft/70'
-                          : 'border-transparent bg-canvas hover:bg-canvas/60'
+                          : 'border-transparent bg-canvas hover:bg-canvas/70'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate text-xs font-medium text-ink">
-                          {getRoleDisplayName(s.targetRole)}
-                        </span>
-                        <span
-                          className={`shrink-0 text-[11px] ${
-                            s.status === 'FINISHED' ? 'text-brand' : 'text-amber-600'
-                          }`}
-                        >
-                          {s.status === 'FINISHED' ? '已完成' : `第 ${Math.min(s.currentRound, s.maxRounds)}/${s.maxRounds} 轮`}
-                        </span>
-                      </div>
-                      <div className="mt-1 text-[11px] text-faint">{formatDateTime(s.createdAt)}</div>
-                    </button>
+                      <button
+                        type="button"
+                        disabled={isStreaming || deletingId !== null}
+                        onClick={() => void handleSelectSession(s.id)}
+                        className="min-w-0 flex-1 px-3 py-2.5 text-left disabled:opacity-60"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-medium text-ink">
+                            {getRoleDisplayName(s.targetRole)}
+                          </span>
+                          {s.status === 'FINISHED' && s.overallScore != null ? (
+                            <span className="shrink-0 rounded bg-brand-soft px-1.5 py-0.5 text-[11px] font-semibold text-brand">
+                              {s.overallScore} 分
+                            </span>
+                          ) : (
+                            <span
+                              className={`shrink-0 text-[11px] ${
+                                s.status === 'FINISHED'
+                                  ? 'text-brand'
+                                  : s.status === 'ABORTED'
+                                    ? 'text-faint'
+                                    : 'text-amber-600'
+                              }`}
+                            >
+                              {s.status === 'FINISHED'
+                                ? '已完成'
+                                : s.status === 'ABORTED'
+                                  ? '已中止'
+                                  : `第 ${Math.min(s.currentRound, s.maxRounds)}/${s.maxRounds} 轮`}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-faint" title={s.resumeFileName ?? undefined}>
+                          {(s.resumeFileName || `简历 #${s.resumeId}`)} · {formatDateTime(s.createdAt)}
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        title="删除该面试记录"
+                        disabled={isStreaming || deletingId !== null}
+                        onClick={() => void handleDeleteSession(s)}
+                        className="mr-1.5 shrink-0 rounded p-1.5 text-faint transition-colors hover:bg-white hover:text-red-600 disabled:opacity-50"
+                      >
+                        {deletingId === s.id ? (
+                          <Loader2 size={13} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={13} />
+                        )}
+                      </button>
+                    </div>
                   </li>
                 );
               })}
@@ -344,8 +455,16 @@ export default function InterviewPage() {
       <section className="card-panel flex min-h-[680px] flex-col overflow-hidden lg:h-full lg:min-h-0">
         <div className="shrink-0 border-b border-line bg-canvas/50 px-6 py-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <h1 className="text-base font-semibold text-ink">{headerRoleLabel}</h1>
+              {headerResumeName && (
+                <span
+                  className="max-w-[240px] truncate rounded border border-line bg-white px-2 py-0.5 text-xs font-normal text-muted"
+                  title={headerResumeName}
+                >
+                  {headerResumeName}
+                </span>
+              )}
               {reportData ? (
                 <span
                   className={`rounded px-2 py-0.5 text-xs font-medium ${
@@ -361,17 +480,40 @@ export default function InterviewPage() {
                 {reportData ? `第 ${Math.min(currentRound, maxRounds)}/${maxRounds} 轮` : `共 ${maxRounds} 轮`}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={scrollToReport}
-              disabled={!reportData || !isFinished}
-              title={isFinished ? '跳转到复盘报告' : '完成 6 轮面试后自动生成复盘报告'}
-              className="btn-secondary px-3 py-1 text-xs"
-            >
-              <Trophy size={13} className="text-brand" /> 查看复盘报告
-              {isFinished && typeof summary?.overallScore === 'number' && `（${summary.overallScore} 分）`}
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {isActive && (
+                <button
+                  type="button"
+                  onClick={() => void handleFinishEarly()}
+                  disabled={finishing || isStreaming || starting || loadingReport}
+                  className="btn-secondary px-3 py-1 text-xs"
+                >
+                  {finishing && <Loader2 size={13} className="animate-spin" />}
+                  {finishing ? '正在生成复盘...' : '提前结束并复盘'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={scrollToReport}
+                disabled={!reportData || !isFinished}
+                title={isFinished ? '跳转到复盘报告' : '完成 6 轮面试后自动生成复盘报告'}
+                className="btn-secondary px-3 py-1 text-xs"
+              >
+                <Trophy size={13} className="text-brand" /> 查看复盘报告
+                {isFinished && typeof summary?.overallScore === 'number' && `（${summary.overallScore} 分）`}
+              </button>
+            </div>
           </div>
+
+          {isActive && currentTopic && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-brand-border bg-brand-soft px-2.5 py-1 font-medium text-brand">
+                <span className="shrink-0">话题 {currentTopic.topicIndex + 1}/{currentTopic.totalTopics} ·</span>
+                <span className="max-w-[180px] truncate" title={currentTopic.projectName}>{currentTopic.projectName}</span>
+                <span className="shrink-0">· {currentTopic.levelLabel}</span>
+              </span>
+            </div>
+          )}
 
           <div className="mt-3 flex items-center gap-1.5">
             {Array.from({ length: maxRounds }, (_, i) => i + 1).map((step) => {
@@ -476,10 +618,13 @@ export default function InterviewPage() {
 
               {isFinished && (
                 <div ref={reportAnchorRef} className="border-t border-line pt-6">
-                  <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-ink">
-                    <Trophy size={16} className="text-brand" /> 本场面试复盘报告
-                  </h2>
-                  <DebriefReport report={summary ?? null} />
+                  <DebriefSection
+                    report={summary}
+                    roleLabel={getRoleDisplayName(reportData.targetRole)}
+                    regenerating={regenerating}
+                    onRegenerate={() => void handleRegenerateReport()}
+                    onError={setError}
+                  />
                 </div>
               )}
             </div>
@@ -489,11 +634,30 @@ export default function InterviewPage() {
         {reportData &&
           (isFinished ? (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line bg-canvas/50 px-6 py-3 text-xs text-muted">
-              <span>本场 6 轮模拟面试已完成，可在上方查看复盘报告。</span>
+              <span>本场模拟面试已结束，可在上方查看或导出复盘报告。</span>
               <span>点击左侧「开启 6 轮模拟面试」可开始新一场。</span>
             </div>
           ) : (
             <form onSubmit={handleReply} className="shrink-0 border-t border-line bg-white p-4">
+              {currentTopic && currentTopic.keyPoints.length > 0 && (
+                <div className="mb-3">
+                  <button
+                    type="button"
+                    onClick={() => setHintOpen((v) => !v)}
+                    className="flex items-center gap-1 text-xs font-medium text-brand hover:text-brand-hover"
+                  >
+                    <span>💡 卡壳了？查看本轮考点提示</span>
+                    <span className="text-[11px] font-normal text-faint">{hintOpen ? '（收起）' : '（展开）'}</span>
+                  </button>
+                  {hintOpen && (
+                    <ul className="mt-2 list-disc space-y-1 rounded-lg border border-line bg-canvas/70 px-4 py-2.5 pl-6 text-xs leading-5 text-muted">
+                      {currentTopic.keyPoints.map((point, idx) => (
+                        <li key={idx}>{point}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
               <div className="flex items-end gap-3">
                 <textarea
                   rows={3}
@@ -547,6 +711,220 @@ function presetHintText(
   return '在左侧选择一份解析完成的简历并开启面试。面试官将围绕核心项目连续追问 6 轮，结束后自动生成评分与高分参考答法。';
 }
 
+function buildReportMarkdown(report: InterviewSummaryReport | null, roleLabel: string): string {
+  if (!report) return '';
+  const title = `# 模拟面试复盘报告（${roleLabel}）`;
+  const scoreValid = report.fallback !== true && typeof report.overallScore === 'number';
+  if (!scoreValid) {
+    const body = report.summary ? cleanMarkdownContent(report.summary) : '结构化复盘暂未生成，可在页面点击重新生成。';
+    return `${title}\n\n${body}\n`;
+  }
+
+  const lines: string[] = [title, '', `## 综合评分：${report.overallScore} / 100`];
+  if (report.summary?.trim()) {
+    lines.push('', '## 总评', '', report.summary.trim());
+  }
+  if (Array.isArray(report.strengths) && report.strengths.length > 0) {
+    lines.push('', '## 表现亮点', '', ...report.strengths.map((s) => `- ${s}`));
+  }
+  if (Array.isArray(report.weaknesses) && report.weaknesses.length > 0) {
+    lines.push('', '## 薄弱点清单', '', ...report.weaknesses.map((s) => `- ${s}`));
+  }
+  if (Array.isArray(report.referenceAnswers) && report.referenceAnswers.length > 0) {
+    lines.push('', '## 参考高分答法');
+    report.referenceAnswers.forEach((item, idx) => {
+      lines.push('', `### ${idx + 1}. ${item.topic}`, '', item.answer);
+    });
+  }
+  if (Array.isArray(report.suggestions) && report.suggestions.length > 0) {
+    lines.push('', '## 2 周改进建议', '', ...report.suggestions.map((s, i) => `${i + 1}. ${s}`));
+  }
+  return lines.join('\n') + '\n';
+}
+
+function DebriefSection({
+  report,
+  roleLabel,
+  regenerating,
+  onRegenerate,
+  onError,
+}: {
+  report: InterviewSummaryReport | null;
+  roleLabel: string;
+  regenerating: boolean;
+  onRegenerate: () => void;
+  onError: (message: string) => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const isFallback = !report || report.fallback === true || report.overallScore == null;
+
+  const handleCopy = async () => {
+    const markdown = buildReportMarkdown(report, roleLabel);
+    if (!markdown) return;
+    try {
+      await navigator.clipboard.writeText(markdown);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      onError('复制失败，请稍后重试');
+    }
+  };
+
+  const handleExport = () => {
+    const markdown = buildReportMarkdown(report, roleLabel);
+    if (!markdown) return;
+    const safeRole = roleLabel.replace(/[\\/:*?"<>|]+/g, '-');
+    const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `模拟面试复盘-${safeRole}.md`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const strengths = Array.isArray(report?.strengths) ? report.strengths : [];
+  const weaknesses = Array.isArray(report?.weaknesses) ? report.weaknesses : [];
+  const suggestions = Array.isArray(report?.suggestions) ? report.suggestions : [];
+  const referenceAnswers = Array.isArray(report?.referenceAnswers) ? report.referenceAnswers : [];
+
+  return (
+    <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-ink">
+          <Trophy size={16} className="text-brand" /> 本场面试复盘报告
+        </h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {isFallback && (
+            <button
+              type="button"
+              onClick={onRegenerate}
+              disabled={regenerating}
+              className="btn-secondary px-3 py-1.5 text-xs"
+            >
+              {regenerating ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+              {regenerating ? '正在重新生成...' : '重新生成结构化复盘'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExport}
+            disabled={!report}
+            className="btn-secondary px-2.5 py-1.5 text-xs"
+          >
+            <Download size={13} /> 导出 Markdown
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopy()}
+            disabled={!report}
+            className="btn-secondary px-2.5 py-1.5 text-xs"
+          >
+            {copied ? <CheckCircle2 size={13} className="text-brand" /> : <Copy size={13} />}
+            {copied ? '已复制' : '一键复制'}
+          </button>
+        </div>
+      </div>
+
+      {isFallback ? (
+        <div className="rounded-xl border border-amber-200 bg-white p-5">
+          <div className="flex flex-wrap items-center gap-4 border-b border-line pb-4">
+            <div>
+              <div className="text-xs text-muted">综合评分</div>
+              <div className="mt-1 text-lg font-semibold text-amber-700">待重新评分</div>
+            </div>
+            <p className="text-xs text-muted">自动复盘未能生成标准结构化结果，本次未展示虚假评分。</p>
+          </div>
+          {report?.summary ? (
+            <div className="mt-4">
+              <MarkdownReport content={report.summary} />
+            </div>
+          ) : (
+            <p className="mt-4 text-xs text-muted">暂无可展示的复盘内容，请点击上方按钮重新生成。</p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-6">
+          <div className="flex flex-wrap items-center gap-5 rounded-xl border border-line bg-canvas p-5">
+            <div>
+              <div className="text-xs text-muted">综合评分</div>
+              <div className="mt-1 text-4xl font-semibold text-brand">
+                {report!.overallScore}
+                <span className="ml-1 text-sm font-normal text-faint">/ 100</span>
+              </div>
+            </div>
+            {report!.summary && (
+              <div className="max-w-2xl flex-1 border-l border-line pl-5 [&_.markdown-body]:text-xs [&_.markdown-body_p]:my-1">
+                <MarkdownReport content={report!.summary!} />
+              </div>
+            )}
+          </div>
+
+          {strengths.length > 0 && (
+            <section>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">表现亮点</h3>
+              <ul className="space-y-2">
+                {strengths.map((item, i) => (
+                  <li key={i} className="rounded-lg border border-line bg-white px-4 py-2.5 [&_.markdown-body]:text-sm [&_.markdown-body_p]:my-0.5">
+                    <MarkdownReport content={item} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {weaknesses.length > 0 && (
+            <section>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">薄弱点清单</h3>
+              <ul className="space-y-2">
+                {weaknesses.map((item, i) => (
+                  <li
+                    key={i}
+                    className="rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-2.5 [&_.markdown-body]:text-sm [&_.markdown-body_p]:my-0.5"
+                  >
+                    <MarkdownReport content={item} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {referenceAnswers.length > 0 && (
+            <section>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">参考高分答法</h3>
+              <div className="space-y-3">
+                {referenceAnswers.map((item, i) => (
+                  <div key={i} className="rounded-lg border border-line bg-white p-4">
+                    <div className="mb-2 text-xs font-semibold text-brand">考点 {i + 1}：{item.topic}</div>
+                    <div className="[&_.markdown-body]:text-sm">
+                      <MarkdownReport content={item.answer} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {suggestions.length > 0 && (
+            <section>
+              <h3 className="mb-2.5 text-sm font-semibold text-ink">2 周改进建议</h3>
+              <ol className="list-decimal space-y-2 pl-5">
+                {suggestions.map((item, i) => (
+                  <li key={i} className="[&_.markdown-body]:text-sm [&_.markdown-body_p]:my-0.5">
+                    <MarkdownReport content={item} />
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MessageBubble({ message }: { message: InterviewMessageItem }) {
   const isInterviewer = message.role === 'INTERVIEWER';
   if (isInterviewer) {
@@ -561,99 +939,6 @@ function MessageBubble({ message }: { message: InterviewMessageItem }) {
     <div className="ml-auto max-w-[85%] rounded-lg rounded-tr-none border border-brand-border bg-brand-soft/60 px-4 py-3.5">
       <div className="mb-1.5 text-right text-xs font-medium text-brand">我的回答 · 第 {message.roundNo} 轮</div>
       <div className="whitespace-pre-wrap text-sm leading-7 text-ink">{message.content}</div>
-    </div>
-  );
-}
-
-function DebriefReport({ report }: { report: InterviewSummaryReport | null }) {
-  if (!report) {
-    return <p className="text-sm text-muted">复盘报告数据为空，请稍后在历史记录中重新查看。</p>;
-  }
-
-  const strengths = Array.isArray(report.strengths) ? report.strengths : [];
-  const weaknesses = Array.isArray(report.weaknesses) ? report.weaknesses : [];
-  const suggestions = Array.isArray(report.suggestions) ? report.suggestions : [];
-  const referenceAnswers = Array.isArray(report.referenceAnswers) ? report.referenceAnswers : [];
-  const hasStructured =
-    strengths.length > 0 ||
-    weaknesses.length > 0 ||
-    suggestions.length > 0 ||
-    referenceAnswers.length > 0;
-
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-5 rounded-xl border border-line bg-canvas p-5">
-        <div>
-          <div className="text-xs text-muted">综合评分</div>
-          <div className="mt-1 text-4xl font-semibold text-brand">
-            {typeof report.overallScore === 'number' ? report.overallScore : '-'}
-            <span className="ml-1 text-sm font-normal text-faint">/ 100</span>
-          </div>
-        </div>
-        {report.summary && (
-          <p className="max-w-2xl flex-1 border-l border-line pl-5 text-xs leading-6 text-muted">
-            {report.summary}
-          </p>
-        )}
-      </div>
-
-      {!hasStructured && !report.summary && (
-        <p className="text-sm text-muted">暂未获取到结构化复盘字段。</p>
-      )}
-
-      {strengths.length > 0 && (
-        <section>
-          <h3 className="text-sm font-semibold text-ink">表现亮点</h3>
-          <ul className="mt-2.5 space-y-2">
-            {strengths.map((item, i) => (
-              <li key={i} className="rounded-lg border border-line bg-white px-4 py-2.5 text-sm leading-6 text-ink">
-                {item}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {weaknesses.length > 0 && (
-        <section>
-          <h3 className="text-sm font-semibold text-ink">薄弱点清单</h3>
-          <ul className="mt-2.5 space-y-2">
-            {weaknesses.map((item, i) => (
-              <li
-                key={i}
-                className="rounded-lg border border-amber-200 bg-amber-50/60 px-4 py-2.5 text-sm leading-6 text-ink"
-              >
-                {item}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      {referenceAnswers.length > 0 && (
-        <section>
-          <h3 className="text-sm font-semibold text-ink">参考高分答法</h3>
-          <div className="mt-2.5 space-y-3">
-            {referenceAnswers.map((item, i) => (
-              <div key={i} className="rounded-lg border border-line bg-white p-4">
-                <div className="text-xs font-semibold text-brand">考点 {i + 1}：{item.topic}</div>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-ink">{item.answer}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {suggestions.length > 0 && (
-        <section>
-          <h3 className="text-sm font-semibold text-ink">2 周改进建议</h3>
-          <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-sm leading-7 text-ink">
-            {suggestions.map((item, i) => (
-              <li key={i}>{item}</li>
-            ))}
-          </ol>
-        </section>
-      )}
     </div>
   );
 }

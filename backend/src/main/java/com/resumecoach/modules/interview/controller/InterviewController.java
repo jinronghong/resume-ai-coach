@@ -14,6 +14,7 @@ import com.resumecoach.modules.interview.service.InterviewService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -54,6 +55,22 @@ public class InterviewController {
     @GetMapping
     public Result<List<InterviewListItemResponse>> list() {
         return Result.ok(interviewService.list(currentUserId()));
+    }
+
+    @PostMapping("/{sessionId}/finish")
+    public Result<InterviewReportResponse> finishEarly(@PathVariable Long sessionId) {
+        return Result.ok(interviewService.finishEarly(currentUserId(), sessionId));
+    }
+
+    @PostMapping("/{sessionId}/regenerate-report")
+    public Result<InterviewReportResponse> regenerateReport(@PathVariable Long sessionId) {
+        return Result.ok(interviewService.regenerateReport(currentUserId(), sessionId));
+    }
+
+    @DeleteMapping("/{sessionId}")
+    public Result<Void> delete(@PathVariable Long sessionId) {
+        interviewService.deleteSession(currentUserId(), sessionId);
+        return Result.ok(null);
     }
 
     private Long currentUserId() {

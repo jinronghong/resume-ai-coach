@@ -11,13 +11,25 @@ public record InterviewReportResponse(
         Integer currentRound,
         Integer maxRounds,
         JsonNode summaryReport,
-        List<MessageItem> messages
+        List<MessageItem> messages,
+        String targetRole,
+        String resumeFileName,
+        CurrentTopicInfo currentTopic
 ) {
     public record MessageItem(
             String role,
             String content,
             Integer roundNo,
             OffsetDateTime createdAt
+    ) {
+    }
+
+    public record CurrentTopicInfo(
+            int topicIndex,
+            int totalTopics,
+            String projectName,
+            String levelLabel,
+            List<String> keyPoints
     ) {
     }
 }

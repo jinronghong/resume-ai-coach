@@ -1,6 +1,7 @@
 package com.resumecoach.modules.interview.mapper;
 
 import com.resumecoach.modules.interview.entity.InterviewSession;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -47,4 +48,17 @@ public interface InterviewSessionMapper {
     @Update("UPDATE interview_sessions SET status = 'ABORTED' " +
             "WHERE id = #{sessionId} AND user_id = #{userId} AND status = 'ACTIVE'")
     int abortSession(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
+
+    @Update("UPDATE interview_sessions SET status = 'FINISHED', summary_report = #{summaryReport}::jsonb " +
+            "WHERE id = #{sessionId} AND user_id = #{userId} AND status = 'ACTIVE'")
+    int finishActiveWithReport(@Param("sessionId") Long sessionId, @Param("userId") Long userId,
+                               @Param("summaryReport") String summaryReport);
+
+    @Update("UPDATE interview_sessions SET summary_report = #{summaryReport}::jsonb " +
+            "WHERE id = #{sessionId} AND user_id = #{userId} AND status = 'FINISHED'")
+    int updateSummaryReport(@Param("sessionId") Long sessionId, @Param("userId") Long userId,
+                            @Param("summaryReport") String summaryReport);
+
+    @Delete("DELETE FROM interview_sessions WHERE id = #{sessionId} AND user_id = #{userId}")
+    int deleteByIdAndUserId(@Param("sessionId") Long sessionId, @Param("userId") Long userId);
 }
