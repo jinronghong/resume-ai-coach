@@ -103,6 +103,27 @@ export interface CdkeyRedeemResponse {
   balanceCredits: number;
 }
 
+export interface DiagnosisTaskSummaryResponse {
+  taskId: number;
+  resumeId: number;
+  fileName: string;
+  targetRole: string;
+  status: string;
+  jdPreview: string;
+  createdAt: string;
+}
+
+export interface DiagnosisTaskResponse {
+  id: number;
+  resumeId: number;
+  targetRole: string;
+  status: string;
+  reportContent: string | null;
+  modelUsed: string;
+  costCredits: number;
+  createdAt: string;
+}
+
 export interface DiagnosisChunkPayload {
   taskId: number;
   content: string;
@@ -199,6 +220,12 @@ export const resumeApi = {
     form.append('file', file);
     return apiClient.post<Result<ResumeDetailResponse>>('/api/resumes/upload', form).then(unwrap);
   },
+};
+
+export const diagnosisApi = {
+  list: () => apiClient.get<Result<DiagnosisTaskSummaryResponse[]>>('/api/diagnosis').then(unwrap),
+  detail: (taskId: number) =>
+    apiClient.get<Result<DiagnosisTaskResponse>>(`/api/diagnosis/${taskId}`).then(unwrap),
 };
 
 export const interviewApi = {

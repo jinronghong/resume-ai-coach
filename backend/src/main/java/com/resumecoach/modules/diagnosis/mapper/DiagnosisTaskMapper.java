@@ -1,6 +1,7 @@
 package com.resumecoach.modules.diagnosis.mapper;
 
 import com.resumecoach.modules.diagnosis.entity.DiagnosisTask;
+import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
@@ -32,6 +33,14 @@ public interface DiagnosisTaskMapper {
 
     @Select("SELECT " + COLUMNS + " FROM diagnosis_tasks WHERE id = #{taskId} AND user_id = #{userId}")
     DiagnosisTask findByIdAndUserId(@Param("taskId") Long taskId, @Param("userId") Long userId);
+
+    @Select("SELECT " + COLUMNS + " FROM diagnosis_tasks " +
+            "WHERE user_id = #{userId} AND (status IN ('SUCCESS', 'RUNNING') OR report_content IS NOT NULL) " +
+            "ORDER BY created_at DESC, id DESC")
+    List<DiagnosisTask> findByUserId(@Param("userId") Long userId);
+
+    @Delete("DELETE FROM diagnosis_tasks WHERE id = #{taskId} AND user_id = #{userId} AND status = 'RUNNING'")
+    int deleteRunningByIdAndUserId(@Param("taskId") Long taskId, @Param("userId") Long userId);
 
     @Update("UPDATE diagnosis_tasks SET status = 'SUCCESS', report_content = #{reportContent} " +
             "WHERE id = #{taskId} AND user_id = #{userId} AND status = 'RUNNING'")

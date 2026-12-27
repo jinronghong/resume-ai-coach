@@ -5,6 +5,7 @@ import com.resumecoach.common.Result;
 import com.resumecoach.common.UserContext;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisStreamRequest;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskResponse;
+import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskSummaryResponse;
 import com.resumecoach.modules.diagnosis.service.DiagnosisService;
 import jakarta.validation.Valid;
 import org.springframework.http.MediaType;
@@ -16,6 +17,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/diagnosis")
@@ -30,6 +33,11 @@ public class DiagnosisController {
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Object>> stream(@Valid @RequestBody DiagnosisStreamRequest request) {
         return diagnosisService.streamDiagnosis(currentUserId(), request);
+    }
+
+    @GetMapping
+    public Result<List<DiagnosisTaskSummaryResponse>> list() {
+        return Result.ok(diagnosisService.listDiagnosisSummaries(currentUserId()));
     }
 
     @GetMapping("/{taskId}")

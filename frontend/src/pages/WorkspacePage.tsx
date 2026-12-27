@@ -4,7 +4,9 @@ import {
   CheckCircle2,
   Copy,
   FileText,
+  History,
   Loader2,
+  RefreshCw,
   Square,
   UploadCloud,
   AlertCircle,
@@ -13,12 +15,15 @@ import {
 import {
   PARSE_STATUS_LABELS,
   ROLE_LABELS,
+  diagnosisApi,
+  formatDateTime,
   resumeApi,
 } from '../lib/api';
 import type {
   DiagnosisChunkPayload,
   DiagnosisDonePayload,
   DiagnosisErrorPayload,
+  DiagnosisTaskSummaryResponse,
   ResumeListItemResponse,
   TargetRole,
 } from '../lib/api';
@@ -47,6 +52,11 @@ export default function WorkspacePage() {
   const [cached, setCached] = useState(false);
   const [done, setDone] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const [history, setHistory] = useState<DiagnosisTaskSummaryResponse[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const selectedHistoryRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollTimersRef = useRef<Map<number, number>>(new Map());
@@ -82,8 +92,15 @@ export default function WorkspacePage() {
     [stopPolling],
   );
 
+  const refreshHistory = useCallback(async () => {
+    const list = await diagnosisApi.list();
+    setHistory(list);
+    return list;
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
+
     async function loadResumes() {
       try {
         const list = await resumeApi.list();
@@ -103,7 +120,30 @@ export default function WorkspacePage() {
         if (!cancelled) setListLoading(false);
       }
     }
+
+    async function loadHistoryAndRestore() {
+      try {
+        const list = await diagnosisApi.list();
+        if (cancelled) return;
+        setHistory(list);
+        const latestSuccess = list.find((item) => item.status === 'SUCCESS');
+        if (latestSuccess && !selectedHistoryRef.current) {
+          const detail = await diagnosisApi.detail(latestSuccess.taskId);
+          if (!cancelled && !selectedHistoryRef.current) {
+            setReport(detail.reportContent ?? '');
+            setTaskId(detail.id);
+            setDone(true);
+          }
+        }
+      } catch {
+        // 历史列表加载失败不阻塞新诊断流程
+      } finally {
+        if (!cancelled) setHistoryLoading(false);
+      }
+    }
+
     void loadResumes();
+    void loadHistoryAndRestore();
     const timers = pollTimersRef.current;
     return () => {
       cancelled = true;
@@ -153,6 +193,7 @@ export default function WorkspacePage() {
 
   const handleStartDiagnosis = async () => {
     if (!canStart || !selectedResume) return;
+    selectedHistoryRef.current = true;
     setError(null);
     setReport('');
     setTaskId(null);
@@ -181,6 +222,7 @@ export default function WorkspacePage() {
             setCached(payload.cached);
             setDone(true);
             void refreshMe();
+            void refreshHistory().catch(() => {});
           } else if (event === 'error') {
             const payload = data as DiagnosisErrorPayload;
             setError(payload?.message || '诊断过程中出现异常');
@@ -192,6 +234,30 @@ export default function WorkspacePage() {
       setError(err instanceof Error ? err.message : '流式诊断连接中断');
     } finally {
       void refreshMe();
+      void refreshHistory().catch(() => {});
+    }
+  };
+
+  const handleSelectHistory = async (item: DiagnosisTaskSummaryResponse) => {
+    if (isStreaming || detailLoading) return;
+    selectedHistoryRef.current = true;
+    setError(null);
+    setDetailLoading(true);
+    setCopied(false);
+    try {
+      const detail = await diagnosisApi.detail(item.taskId);
+      setReport(detail.reportContent ?? '');
+      setTaskId(detail.id);
+      setCached(false);
+      setDone(detail.status === 'SUCCESS');
+      if (item.resumeId) setSelectedResumeId(item.resumeId);
+      if (item.targetRole === 'Java_Backend' || item.targetRole === 'AI_Agent') {
+        setTargetRole(item.targetRole);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '加载历史诊断报告失败');
+    } finally {
+      setDetailLoading(false);
     }
   };
 
@@ -379,6 +445,77 @@ export default function WorkspacePage() {
             </button>
           )}
         </section>
+
+        <section className="card-panel p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+              <History size={15} className="text-brand" /> 历史诊断记录
+            </h2>
+            <button
+              type="button"
+              onClick={() => void refreshHistory().catch(() => {})}
+              disabled={isStreaming || historyLoading}
+              title="刷新历史诊断列表"
+              className="rounded p-1 text-muted hover:bg-canvas hover:text-ink disabled:opacity-50"
+            >
+              <RefreshCw size={13} className={historyLoading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+
+          <div className="mt-3">
+            {historyLoading ? (
+              <p className="py-4 text-center text-xs text-faint">加载中...</p>
+            ) : history.length === 0 ? (
+              <p className="rounded-md border border-dashed border-line py-4 text-center text-xs text-faint">
+                暂无历史诊断，完成一次诊断后将自动保存在这里
+              </p>
+            ) : (
+              <ul className="max-h-[300px] space-y-1.5 overflow-y-auto pr-0.5">
+                {history.map((item) => {
+                  const active = taskId === item.taskId && !!report;
+                  return (
+                    <li key={item.taskId}>
+                      <button
+                        type="button"
+                        disabled={isStreaming || detailLoading}
+                        onClick={() => void handleSelectHistory(item)}
+                        title={item.jdPreview}
+                        className={`w-full rounded-md border px-3 py-2.5 text-left transition-colors disabled:opacity-60 ${
+                          active
+                            ? 'border-brand-border bg-brand-soft/70'
+                            : 'border-transparent bg-canvas hover:bg-canvas/60'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate text-xs font-medium text-ink">{item.fileName}</span>
+                          <span
+                            className={`shrink-0 text-[11px] ${
+                              item.status === 'SUCCESS'
+                                ? 'text-brand'
+                                : item.status === 'FAILED'
+                                  ? 'text-red-600'
+                                  : 'text-amber-600'
+                            }`}
+                          >
+                            {item.status === 'SUCCESS'
+                              ? '已完成'
+                              : item.status === 'FAILED'
+                                ? '已失败'
+                                : '进行中'}
+                          </span>
+                        </div>
+                        <div className="mt-1 truncate text-[11px] text-faint">
+                          {ROLE_LABELS[item.targetRole] || item.targetRole} · {formatDateTime(item.createdAt)}
+                        </div>
+                        <div className="mt-1 line-clamp-1 text-[11px] text-muted">JD：{item.jdPreview}</div>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </section>
       </div>
 
       <section className="card-panel flex min-h-[680px] flex-col overflow-hidden">
@@ -400,6 +537,11 @@ export default function WorkspacePage() {
             {isStreaming && (
               <span className="flex items-center gap-1.5 text-xs text-brand">
                 <Loader2 size={13} className="animate-spin" /> 正在生成报告...
+              </span>
+            )}
+            {!isStreaming && detailLoading && (
+              <span className="flex items-center gap-1.5 text-xs text-muted">
+                <Loader2 size={13} className="animate-spin" /> 正在加载历史报告...
               </span>
             )}
             <button
@@ -428,7 +570,7 @@ export default function WorkspacePage() {
               {isStreaming && (
                 <span className="mt-1 inline-block h-4 w-1.5 animate-pulse bg-brand align-middle" />
               )}
-              {done && (
+              {done && !isStreaming && (
                 <div className="mt-8 flex items-center justify-between border-t border-line pt-4 text-xs text-muted">
                   <span>报告已生成完毕，积分余额已自动刷新。</span>
                   <span>满意这份报告？前往「模拟面试」让面试官深挖你的项目。</span>
@@ -441,11 +583,19 @@ export default function WorkspacePage() {
                 <FileText size={22} />
               </div>
               <h3 className="mt-4 text-sm font-medium text-ink">
-                {isStreaming ? '模型正在读取简历与岗位知识库...' : '诊断报告将在这里实时呈现'}
+                {isStreaming
+                  ? '模型正在读取简历与岗位知识库...'
+                  : detailLoading
+                    ? '正在加载历史诊断报告...'
+                    : taskId !== null
+                      ? `任务 #${taskId} 未生成完整报告（失败任务积分已自动退回）`
+                      : '诊断报告将在这里实时呈现'}
               </h3>
-              <p className="mt-2 max-w-sm text-xs leading-6 text-muted">
-                在左侧选择一份已解析完成的 PDF 简历、目标岗位并粘贴 JD，点击「开始简历诊断」即可获取岗位匹配度、问题定位与 STAR 改写建议。
-              </p>
+              {!isStreaming && !detailLoading && taskId === null && (
+                <p className="mt-2 max-w-sm text-xs leading-6 text-muted">
+                  在左侧选择一份已解析完成的 PDF 简历、目标岗位并粘贴 JD，点击「开始简历诊断」即可获取岗位匹配度、问题定位与 STAR 改写建议。
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -10,7 +10,6 @@ import {
 } from '../lib/api';
 import type {
   InterviewChunkPayload,
-  InterviewDonePayload,
   InterviewErrorPayload,
   InterviewListItemResponse,
   InterviewMessageItem,
@@ -40,9 +39,9 @@ export default function InterviewPage() {
   const [starting, setStarting] = useState(false);
   const [loadingReport, setLoadingReport] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showReportView, setShowReportView] = useState(false);
 
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const reportAnchorRef = useRef<HTMLDivElement>(null);
   const sessionSwitchRef = useRef(0);
 
   const successResumes = resumes.filter((r) => r.parseStatus === 'SUCCESS');
@@ -51,7 +50,6 @@ export default function InterviewPage() {
   const loadReport = useCallback(async (sessionId: number) => {
     const data = await interviewApi.report(sessionId);
     setReportData(data);
-    setShowReportView(data.status === 'FINISHED');
     return data;
   }, []);
 
@@ -78,10 +76,7 @@ export default function InterviewPage() {
           setLoadingReport(true);
           try {
             const detail = await interviewApi.report(first.id);
-            if (!cancelled) {
-              setReportData(detail);
-              setShowReportView(detail.status === 'FINISHED');
-            }
+            if (!cancelled) setReportData(detail);
           } finally {
             if (!cancelled) setLoadingReport(false);
           }
@@ -94,10 +89,10 @@ export default function InterviewPage() {
   }, []);
 
   useEffect(() => {
-    if (!isStreaming) {
-      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!isStreaming && !loadingReport) {
+      chatBottomRef.current?.scrollIntoView({ block: 'end' });
     }
-  }, [reportData?.messages.length, isStreaming, showReportView]);
+  }, [activeSessionId, reportData?.messages.length, isStreaming, loadingReport]);
 
   const handleSelectSession = async (sessionId: number) => {
     if (isStreaming || sessionId === activeSessionId) return;
@@ -151,7 +146,6 @@ export default function InterviewPage() {
     setPendingAnswer(answer);
     setStreamingReply('');
 
-    let shouldShowReport = false;
     try {
       await start({
         url: `/api/interviews/${activeSessionId}/reply`,
@@ -160,9 +154,6 @@ export default function InterviewPage() {
           if (event === 'chunk') {
             const payload = data as InterviewChunkPayload;
             setStreamingReply((prev) => prev + (payload.content ?? ''));
-          } else if (event === 'done') {
-            const payload = data as InterviewDonePayload;
-            shouldShowReport = payload.finished;
           } else if (event === 'error') {
             const payload = data as InterviewErrorPayload;
             setError(payload?.message || '面试官回复生成失败，请重新提交回答');
@@ -178,7 +169,6 @@ export default function InterviewPage() {
           loadSessions(),
         ]);
         setReportData(fresh);
-        setShowReportView(fresh.status === 'FINISHED' && shouldShowReport);
       } catch {
         // 同步失败时保留当前已渲染内容
       }
@@ -353,26 +343,14 @@ export default function InterviewPage() {
                   </span>
                 </div>
                 {isFinished && (
-                  <div className="flex rounded-md border border-line bg-canvas p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setShowReportView(false)}
-                      className={`rounded px-2.5 py-1 ${
-                        !showReportView ? 'bg-white font-medium text-ink shadow-sm' : 'text-muted'
-                      }`}
-                    >
-                      对话回放
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowReportView(true)}
-                      className={`rounded px-2.5 py-1 ${
-                        showReportView ? 'bg-white font-medium text-ink shadow-sm' : 'text-muted'
-                      }`}
-                    >
-                      复盘报告
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => reportAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                    className="btn-secondary px-3 py-1 text-xs"
+                  >
+                    <Trophy size={13} className="text-brand" /> 直达复盘报告
+                    {typeof summary?.overallScore === 'number' && `（${summary.overallScore} 分）`}
+                  </button>
                 )}
               </div>
 
@@ -399,10 +377,6 @@ export default function InterviewPage() {
             {loadingReport ? (
               <div className="flex flex-1 items-center justify-center py-20 text-xs text-muted">
                 <Loader2 size={16} className="mr-2 animate-spin" /> 正在加载面试记录...
-              </div>
-            ) : isFinished && showReportView ? (
-              <div className="flex-1 px-6 py-6 sm:px-8">
-                <DebriefReport report={summary ?? null} />
               </div>
             ) : (
               <div className="flex-1 space-y-5 px-6 py-6 sm:px-8">
@@ -434,20 +408,16 @@ export default function InterviewPage() {
                     )}
                   </div>
                 )}
+                <div ref={chatBottomRef} />
 
-                {isFinished && summary && (
-                  <div className="rounded-lg border border-brand-border bg-brand-soft/60 p-5 text-center">
-                    <p className="text-sm font-medium text-ink">6 轮面试已完成，复盘报告已生成</p>
-                    <button
-                      type="button"
-                      onClick={() => setShowReportView(true)}
-                      className="btn-primary mt-3 px-4 py-1.5 text-xs"
-                    >
-                      <Trophy size={13} /> 查看复盘报告
-                    </button>
+                {isFinished && (
+                  <div ref={reportAnchorRef} className="scroll-mt-20 border-t border-line pt-6">
+                    <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-ink">
+                      <Trophy size={16} className="text-brand" /> 本场面试复盘报告
+                    </h2>
+                    <DebriefReport report={summary ?? null} />
                   </div>
                 )}
-                <div ref={chatBottomRef} />
               </div>
             )}
 

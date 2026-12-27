@@ -5,10 +5,12 @@ import com.resumecoach.infra.ai.ResilientChatService;
 import com.resumecoach.modules.billing.service.CreditBillingService;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisStreamRequest;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskResponse;
+import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskSummaryResponse;
 import com.resumecoach.modules.diagnosis.dto.TimeoutTaskInfo;
 import com.resumecoach.modules.diagnosis.entity.DiagnosisTask;
 import com.resumecoach.modules.diagnosis.mapper.DiagnosisTaskMapper;
 import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
+import com.resumecoach.modules.resume.dto.ResumeListItemResponse;
 import com.resumecoach.modules.resume.service.ResumeService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -101,10 +103,10 @@ public class DiagnosisService {
             try {
                 creditBillingService.freeze(userId, "DIAG:" + taskId, COST_CREDITS);
             } catch (Exception e) {
-                log.warn("诊断积分预冻结失败, userId={}, taskId={}, reason={}", userId, taskId, e.getMessage());
-                diagnosisTaskMapper.markFailed(taskId, userId);
+                log.warn("诊断积分预冻结失败（未进入 AI 诊断，清理预检记录）, userId={}, taskId={}, reason={}", userId, taskId, e.getMessage());
+                diagnosisTaskMapper.deleteRunningByIdAndUserId(taskId, userId);
                 String message = e instanceof BizException ? e.getMessage() : "积分冻结失败，请稍后重试";
-                return Flux.just(sse("error", payloadOf("taskId", taskId, "message", message)));
+                return Flux.just(sse("error", payloadOf("taskId", null, "message", message)));
             }
 
             String knowledgeContext = buildKnowledgeContext(request.targetRole(), jdText);
@@ -200,6 +202,30 @@ public class DiagnosisService {
         }
         return new DiagnosisTaskResponse(task.getId(), task.getResumeId(), task.getTargetRole(),
                 task.getStatus(), task.getReportContent(), task.getModelUsed(), task.getCostCredits(), task.getCreatedAt());
+    }
+
+    public List<DiagnosisTaskSummaryResponse> listDiagnosisSummaries(Long userId) {
+        List<DiagnosisTask> tasks = diagnosisTaskMapper.findByUserId(userId);
+        Map<Long, String> resumeNames = resumeService.list(userId).stream()
+                .collect(Collectors.toMap(ResumeListItemResponse::id, ResumeListItemResponse::fileName, (a, b) -> a));
+        return tasks.stream()
+                .map(t -> new DiagnosisTaskSummaryResponse(
+                        t.getId(),
+                        t.getResumeId(),
+                        resumeNames.getOrDefault(t.getResumeId(), "简历 #" + t.getResumeId()),
+                        t.getTargetRole(),
+                        t.getStatus(),
+                        toJdPreview(t.getJdText()),
+                        t.getCreatedAt()))
+                .toList();
+    }
+
+    private String toJdPreview(String jdText) {
+        if (jdText == null || jdText.isBlank()) {
+            return "默认岗位 JD";
+        }
+        String normalized = jdText.replaceAll("\\s+", " ").trim();
+        return normalized.length() > 40 ? normalized.substring(0, 40) : normalized;
     }
 
     private String buildKnowledgeContext(String targetRole, String jdText) {
