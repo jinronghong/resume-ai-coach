@@ -112,9 +112,23 @@ public class ResumeService {
             if (document.getNumberOfPages() > MAX_PAGES) {
                 throw new BizException("PDF 页数不能超过 5 页");
             }
-            String text = new PDFTextStripper().getText(document);
+            PDFTextStripper stripper = new PDFTextStripper();
+            stripper.setSortByPosition(true);
+            String raw = stripper.getText(document);
+
+            int brokenCharCount = 0;
+            for (int i = 0; i < raw.length(); i++) {
+                char c = raw.charAt(i);
+                if (c == '\u0000' || c == '\uFFFD') {
+                    brokenCharCount++;
+                }
+            }
+            if (brokenCharCount > 5) {
+                throw new BizException("检测到该 PDF 存在字体编码损坏（可能导致数字或文字缺失），请用 Word/WPS 或浏览器打印为标准 PDF 后重新上传");
+            }
+
             // PostgreSQL TEXT/JSONB 不允许 0x00 字节，同时剔除 PDF 提取出的其他多余控制字符（保留换行和制表符）
-            return text.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]", "");
+            return raw.replaceAll("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]", "");
         } catch (BizException e) {
             throw e;
         } catch (IOException e) {
