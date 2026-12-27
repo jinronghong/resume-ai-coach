@@ -42,9 +42,10 @@ public interface DiagnosisTaskMapper {
     @Delete("DELETE FROM diagnosis_tasks WHERE id = #{taskId} AND user_id = #{userId} AND status = 'RUNNING'")
     int deleteRunningByIdAndUserId(@Param("taskId") Long taskId, @Param("userId") Long userId);
 
-    @Update("UPDATE diagnosis_tasks SET status = 'SUCCESS', report_content = #{reportContent} " +
+    @Update("UPDATE diagnosis_tasks SET status = 'SUCCESS', report_content = #{reportContent}, model_used = #{modelUsed} " +
             "WHERE id = #{taskId} AND user_id = #{userId} AND status = 'RUNNING'")
-    int markSuccess(@Param("taskId") Long taskId, @Param("userId") Long userId, @Param("reportContent") String reportContent);
+    int markSuccess(@Param("taskId") Long taskId, @Param("userId") Long userId,
+                    @Param("reportContent") String reportContent, @Param("modelUsed") String modelUsed);
 
     @Update("UPDATE diagnosis_tasks SET status = 'FAILED' " +
             "WHERE id = #{taskId} AND user_id = #{userId} AND status = 'RUNNING'")

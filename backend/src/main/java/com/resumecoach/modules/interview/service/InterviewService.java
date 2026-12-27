@@ -373,11 +373,8 @@ public class InterviewService {
 
     private String generateQuestionTree(String targetRole, JsonNode structuredJson) throws Exception {
         String resumeJson = structuredJson != null ? structuredJson.toString() : "{}";
-        String raw = Mono.fromCallable(() -> deepseekChatClient.prompt()
-                        .system(treePrompt)
-                        .user("目标岗位：" + targetRole + "\n候选人简历结构化 JSON：\n" + resumeJson)
-                        .call()
-                        .content())
+        String userPrompt = "目标岗位：" + targetRole + "\n候选人简历结构化 JSON：\n" + resumeJson;
+        String raw = Mono.fromCallable(() -> resilientChatService.callWithFallback(treePrompt, userPrompt))
                 .subscribeOn(Schedulers.boundedElastic())
                 .timeout(Duration.ofSeconds(90))
                 .block();

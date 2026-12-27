@@ -1,7 +1,7 @@
-package com.resumecoach.modules.billing.service;
+package com.resumecoach.modules.diagnosis.service;
 
+import com.resumecoach.modules.billing.service.CreditBillingService;
 import com.resumecoach.modules.diagnosis.dto.TimeoutTaskInfo;
-import com.resumecoach.modules.diagnosis.service.DiagnosisService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;

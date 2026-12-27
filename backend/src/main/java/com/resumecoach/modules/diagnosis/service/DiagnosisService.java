@@ -33,6 +33,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 @Service
@@ -40,7 +41,7 @@ public class DiagnosisService {
 
     private static final Logger log = LoggerFactory.getLogger(DiagnosisService.class);
     private static final String PROMPT_VERSION = "jd_diagnosis_v1";
-    private static final String DEFAULT_MODEL_NAME = "deepseek-chat";
+    private static final String DEFAULT_MODEL_NAME = ResilientChatService.DEEPSEEK_MODEL_NAME;
     private static final int COST_CREDITS = 20;
 
     private final DiagnosisTaskMapper diagnosisTaskMapper;
@@ -114,8 +115,9 @@ public class DiagnosisService {
 
             StringBuilder reportBuilder = new StringBuilder();
             AtomicBoolean finalized = new AtomicBoolean(false);
+            AtomicReference<String> actualModel = new AtomicReference<>(DEFAULT_MODEL_NAME);
 
-            return resilientChatService.streamWithFallback(systemPrompt, userPrompt)
+            return resilientChatService.streamWithFallback(systemPrompt, userPrompt, actualModel::set)
                     .map(chunk -> {
                         reportBuilder.append(chunk);
                         return sse("chunk", payloadOf("taskId", taskId, "content", chunk, "cached", false));
@@ -125,7 +127,7 @@ public class DiagnosisService {
                             return Mono.empty();
                         }
                         String report = reportBuilder.toString().replace("\u0000", "");
-                        return Mono.fromCallable(() -> completeAndSettle(taskId, userId, report))
+                        return Mono.fromCallable(() -> completeAndSettle(taskId, userId, report, actualModel.get()))
                                 .subscribeOn(Schedulers.boundedElastic());
                     }))
                     .onErrorResume(ex -> {
@@ -160,9 +162,9 @@ public class DiagnosisService {
         return diagnosisTaskMapper.markFailed(taskId, userId) == 1;
     }
 
-    private ServerSentEvent<Object> completeAndSettle(Long taskId, Long userId, String report) {
+    private ServerSentEvent<Object> completeAndSettle(Long taskId, Long userId, String report, String modelUsed) {
         // CAS 置 SUCCESS 成功才结算，避免与僵尸任务退款并发造成既结算又退款
-        int updated = diagnosisTaskMapper.markSuccess(taskId, userId, report);
+        int updated = diagnosisTaskMapper.markSuccess(taskId, userId, report, modelUsed);
         if (updated != 1) {
             return sse("error", payloadOf("taskId", taskId, "message", "任务已被系统超时回收并退款，本次未扣费"));
         }
