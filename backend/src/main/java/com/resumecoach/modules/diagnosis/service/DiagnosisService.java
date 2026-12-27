@@ -99,7 +99,7 @@ public class DiagnosisService {
             Long taskId = task.getId();
             // 短事务预冻结积分（锁与事务内部不包含任何 LLM 外部调用）
             try {
-                creditBillingService.freeze(userId, taskId, COST_CREDITS);
+                creditBillingService.freeze(userId, "DIAG:" + taskId, COST_CREDITS);
             } catch (Exception e) {
                 log.warn("诊断积分预冻结失败, userId={}, taskId={}, reason={}", userId, taskId, e.getMessage());
                 diagnosisTaskMapper.markFailed(taskId, userId);
@@ -166,7 +166,7 @@ public class DiagnosisService {
         }
         for (int attempt = 1; attempt <= 3; attempt++) {
             try {
-                creditBillingService.settle(userId, taskId, COST_CREDITS);
+                creditBillingService.settle(userId, "DIAG:" + taskId, COST_CREDITS);
                 return sse("done", payloadOf("taskId", taskId, "cached", false, "status", "SUCCESS"));
             } catch (Exception e) {
                 log.warn("结算重试第 {} 次失败, taskId={}, reason={}", attempt, taskId, e.getMessage());
@@ -186,7 +186,7 @@ public class DiagnosisService {
         // CAS 抢占 RUNNING -> FAILED，仅流转成功者退款；REFUND:{taskId} 幂等键再兜底
         if (diagnosisTaskMapper.markFailed(taskId, userId) == 1) {
             try {
-                creditBillingService.refund(userId, taskId, COST_CREDITS);
+                creditBillingService.refund(userId, "DIAG:" + taskId, COST_CREDITS);
             } catch (Exception e) {
                 log.error("诊断退款执行异常需人工核查, taskId={}, userId={}", taskId, userId, e);
             }

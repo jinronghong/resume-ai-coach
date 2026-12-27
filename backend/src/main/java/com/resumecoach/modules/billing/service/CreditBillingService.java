@@ -32,9 +32,9 @@ public class CreditBillingService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
-    public void freeze(Long userId, Long taskId, int cost) {
+    public void freeze(Long userId, String bizId, int cost) {
         executeInUserLock(userId, () -> {
-            String idempotencyKey = "FREEZE:" + taskId;
+            String idempotencyKey = "FREEZE:" + bizId;
             // 用户锁内先查幂等流水，避免重复 freeze 调用重复扣减可用余额
             if (creditBillingMapper.ledgerExists(idempotencyKey)) {
                 return null;
@@ -44,17 +44,17 @@ public class CreditBillingService {
                 throw new BizException("积分余额不足，请先充值后再试");
             }
             Integer balanceAfter = creditBillingMapper.findBalanceCredits(userId);
-            insertLedger(userId, "FREEZE", String.valueOf(taskId), idempotencyKey, -cost, balanceAfter);
+            insertLedger(userId, "FREEZE", bizId, idempotencyKey, -cost, balanceAfter);
             return null;
         });
     }
 
-    public void settle(Long userId, Long taskId, int cost) {
+    public void settle(Long userId, String bizId, int cost) {
         executeInUserLock(userId, () -> {
             Integer currentBalance = creditBillingMapper.findBalanceCredits(userId);
             // 先插幂等流水，仅当插入返回 1 时才扣减冻结积分（SETTLE 不重复减少可用余额）
-            int inserted = insertLedger(userId, "SETTLE", String.valueOf(taskId),
-                    "SETTLE:" + taskId, 0, currentBalance);
+            int inserted = insertLedger(userId, "SETTLE", bizId,
+                    "SETTLE:" + bizId, 0, currentBalance);
             if (inserted == 1) {
                 int affectedRows = creditBillingMapper.consumeFrozen(userId, cost);
                 if (affectedRows != 1) {
@@ -65,12 +65,12 @@ public class CreditBillingService {
         });
     }
 
-    public void refund(Long userId, Long taskId, int cost) {
+    public void refund(Long userId, String bizId, int cost) {
         executeInUserLock(userId, () -> {
             Integer currentBalance = creditBillingMapper.findBalanceCredits(userId);
             // 先插幂等流水，仅当插入返回 1 时才把冻结积分退回可用余额
-            int inserted = insertLedger(userId, "REFUND", String.valueOf(taskId),
-                    "REFUND:" + taskId, cost, currentBalance + cost);
+            int inserted = insertLedger(userId, "REFUND", bizId,
+                    "REFUND:" + bizId, cost, currentBalance + cost);
             if (inserted == 1) {
                 int affectedRows = creditBillingMapper.refundFrozen(userId, cost);
                 if (affectedRows != 1) {

@@ -37,7 +37,7 @@ public class ZombieTaskReconciler {
                 // 先通过 DiagnosisService 做 CAS 状态流转（RUNNING -> FAILED），只有 CAS 成功的执行者才去退款
                 boolean markedFailed = diagnosisService.markFailedIfRunning(task.taskId(), task.userId());
                 if (markedFailed && task.costCredits() != null && task.costCredits() > 0) {
-                    creditBillingService.refund(task.userId(), task.taskId(), task.costCredits());
+                    creditBillingService.refund(task.userId(), "DIAG:" + task.taskId(), task.costCredits());
                     log.warn("僵尸诊断任务已回收并退款, taskId={}, userId={}, cost={}",
                             task.taskId(), task.userId(), task.costCredits());
                 }
