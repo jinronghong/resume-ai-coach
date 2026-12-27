@@ -11,8 +11,8 @@ import {
 } from 'lucide-react';
 import {
   PARSE_STATUS_LABELS,
-  ROLE_LABELS,
   formatDateTime,
+  getRoleDisplayName,
   interviewApi,
   resumeApi,
 } from '../lib/api';
@@ -29,6 +29,7 @@ import type {
 import { useSseStream } from '../hooks/useSseStream';
 import { useAuth } from '../context/AuthContext';
 import { MarkdownReport } from '../components/MarkdownReport';
+import { RoleSelector } from '../components/RoleSelector';
 
 export default function InterviewPage() {
   const { refreshMe } = useAuth();
@@ -86,7 +87,7 @@ export default function InterviewPage() {
             : undefined;
         const okResume = presetResume ?? rList.find((r) => r.parseStatus === 'SUCCESS');
         if (okResume) setSelectedResumeId(okResume.id);
-        if (preset?.targetRole === 'Java_Backend' || preset?.targetRole === 'AI_Agent') {
+        if (preset?.targetRole) {
           setTargetRole(preset.targetRole);
         }
 
@@ -143,11 +144,11 @@ export default function InterviewPage() {
   const cancelledCheck = (switchId: number) => sessionSwitchRef.current !== switchId;
 
   const handleStart = async () => {
-    if (!selectedSetupResume || starting || isStreaming) return;
+    if (!selectedSetupResume || starting || isStreaming || !targetRole.trim()) return;
     setError(null);
     setStarting(true);
     try {
-      const res = await interviewApi.start(selectedSetupResume.id, targetRole);
+      const res = await interviewApi.start(selectedSetupResume.id, targetRole.trim());
       await loadSessions();
       setActiveSessionId(res.sessionId);
       setPendingAnswer(null);
@@ -223,8 +224,8 @@ export default function InterviewPage() {
   const isFinished = reportData?.status === 'FINISHED';
   const summary = reportData?.summaryReport;
   const headerRoleLabel = reportData
-    ? ROLE_LABELS[sessions.find((s) => s.id === activeSessionId)?.targetRole || ''] || '模拟面试'
-    : ROLE_LABELS[targetRole] || '模拟面试';
+    ? getRoleDisplayName(sessions.find((s) => s.id === activeSessionId)?.targetRole || targetRole) || '模拟面试'
+    : getRoleDisplayName(targetRole) || '模拟面试';
 
   return (
     <div className="grid grid-cols-1 items-start gap-5 lg:h-[calc(100vh-96px)] lg:grid-cols-[320px_minmax(0,1fr)] lg:items-stretch lg:overflow-hidden">
@@ -264,23 +265,11 @@ export default function InterviewPage() {
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-ink">面试岗位方向</label>
-            <div className="grid grid-cols-2 gap-2">
-              {(Object.keys(ROLE_LABELS) as TargetRole[]).map((role) => (
-                <button
-                  key={role}
-                  type="button"
-                  onClick={() => setTargetRole(role)}
-                  disabled={starting || isStreaming}
-                  className={`rounded-lg border px-2 py-2 text-xs font-medium transition-colors ${
-                    targetRole === role
-                      ? 'border-brand bg-brand-soft text-brand'
-                      : 'border-line text-muted hover:text-ink'
-                  }`}
-                >
-                  {ROLE_LABELS[role]}
-                </button>
-              ))}
-            </div>
+            <RoleSelector
+              value={targetRole}
+              onChange={setTargetRole}
+              disabled={starting || isStreaming}
+            />
           </div>
 
           <p className="rounded-lg bg-canvas px-3 py-2.5 text-xs leading-5 text-muted">
@@ -290,11 +279,15 @@ export default function InterviewPage() {
           <button
             type="button"
             onClick={() => void handleStart()}
-            disabled={!selectedSetupResume || starting || isStreaming}
+            disabled={!selectedSetupResume || !targetRole.trim() || starting || isStreaming}
             className="btn-primary w-full py-2.5"
           >
             {starting ? <Loader2 size={15} className="animate-spin" /> : <PlusCircle size={15} />}
-            {starting ? '正在生成追问树与开场题...' : '开启 6 轮模拟面试'}
+            {starting
+              ? '正在生成追问树与开场题...'
+              : !targetRole.trim()
+                ? '请输入面试岗位'
+                : '开启 6 轮模拟面试'}
           </button>
           {starting && (
             <p className="text-center text-[11px] text-faint">
@@ -328,7 +321,7 @@ export default function InterviewPage() {
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate text-xs font-medium text-ink">
-                          {ROLE_LABELS[s.targetRole] || s.targetRole}
+                          {getRoleDisplayName(s.targetRole)}
                         </span>
                         <span
                           className={`shrink-0 text-[11px] ${
@@ -549,7 +542,7 @@ function presetHintText(
 ): string {
   const preset = state as { resumeId?: number } | null;
   if (preset?.resumeId != null && selectedSetupResume) {
-    return `已为你预选简历「${selectedSetupResume.fileName}」与「${ROLE_LABELS[targetRole]}」，点击左侧「开启 6 轮模拟面试」即可开始。`;
+    return `已为你预选简历「${selectedSetupResume.fileName}」与「${getRoleDisplayName(targetRole)}」，点击左侧「开启 6 轮模拟面试」即可开始。`;
   }
   return '在左侧选择一份解析完成的简历并开启面试。面试官将围绕核心项目连续追问 6 轮，结束后自动生成评分与高分参考答法。';
 }

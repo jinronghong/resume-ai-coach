@@ -29,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
@@ -40,6 +41,7 @@ public class DiagnosisService {
     private static final String PROMPT_VERSION = "jd_diagnosis_v1";
     private static final String DEFAULT_MODEL_NAME = ResilientChatService.DEEPSEEK_MODEL_NAME;
     private static final int COST_CREDITS = 20;
+    private static final Set<String> KNOWLEDGE_BASE_ROLES = Set.of("Java_Backend", "AI_Agent");
 
     private final DiagnosisTaskMapper diagnosisTaskMapper;
     private final ResumeService resumeService;
@@ -69,8 +71,9 @@ public class DiagnosisService {
                 throw new BizException("简历尚未解析成功，当前状态为 " + resume.parseStatus());
             }
 
+            String targetRole = request.targetRole().trim();
             String jdText = request.jdText() == null || request.jdText().isBlank()
-                    ? defaultJd(request.targetRole())
+                    ? defaultJd(targetRole)
                     : request.jdText().trim();
             String jdHash = HashUtil.sha256Hex(jdText);
 
@@ -85,7 +88,7 @@ public class DiagnosisService {
             DiagnosisTask task = new DiagnosisTask();
             task.setUserId(userId);
             task.setResumeId(request.resumeId());
-            task.setTargetRole(request.targetRole());
+            task.setTargetRole(targetRole);
             task.setJdHash(jdHash);
             task.setJdText(jdText);
             task.setStatus("RUNNING");
@@ -107,8 +110,8 @@ public class DiagnosisService {
                 return Flux.just(sse("error", payloadOf("taskId", null, "message", message)));
             }
 
-            String knowledgeContext = buildKnowledgeContext(request.targetRole(), jdText);
-            String userPrompt = buildUserPrompt(request.targetRole(), jdText, knowledgeContext, resume);
+            String knowledgeContext = buildKnowledgeContext(targetRole, jdText);
+            String userPrompt = buildUserPrompt(targetRole, jdText, knowledgeContext, resume);
 
             StringBuilder reportBuilder = new StringBuilder();
             AtomicBoolean finalized = new AtomicBoolean(false);
@@ -227,6 +230,9 @@ public class DiagnosisService {
     }
 
     private String buildKnowledgeContext(String targetRole, String jdText) {
+        if (!KNOWLEDGE_BASE_ROLES.contains(targetRole)) {
+            return "（该岗位暂未配置专属面经知识库，请直接结合目标岗位行业标准与目标 JD 进行深度诊断）";
+        }
         try {
             String query = (targetRole + "\n" + jdText);
             if (query.length() > 4000) {
@@ -263,7 +269,22 @@ public class DiagnosisService {
         if ("AI_Agent".equals(targetRole)) {
             return "AI 应用开发工程师（校招）：熟悉 Java/Python 后端基础，了解大模型 API 调用、Prompt 工程、RAG 检索增强与向量数据库（pgvector/Milvus），理解流式 SSE 接口开发与多轮对话上下文管理，有高并发或 AI Agent 项目经验者优先。";
         }
-        return "Java 后端开发工程师（校招）：扎实的 Java 基础，熟悉 Spring Boot、MyBatis、MySQL/PostgreSQL 索引与事务、Redis 缓存及常见缓存问题，了解分布式锁、消息队列削峰与幂等设计，有高并发项目或完整工程落地经验者优先。";
+        if ("Java_Backend".equals(targetRole)) {
+            return "Java 后端开发工程师（校招）：扎实的 Java 基础，熟悉 Spring Boot、MyBatis、MySQL/PostgreSQL 索引与事务、Redis 缓存及常见缓存问题，了解分布式锁、消息队列削峰与幂等设计，有高并发项目或完整工程落地经验者优先。";
+        }
+        if ("Frontend".equals(targetRole)) {
+            return "前端开发工程师（校招）：熟悉 HTML/CSS/JavaScript/TypeScript，掌握 React 或 Vue 框架及组件化开发、状态管理与工程化构建，了解浏览器渲染原理、网络请求、前端性能优化与跨端适配，有完整 Web 项目落地经验者优先。";
+        }
+        if ("Product_Manager".equals(targetRole)) {
+            return "产品经理（校招）：具备敏锐的用户洞察与需求分析能力，能独立完成竞品调研、需求优先级排序、原型设计与 PRD 撰写，熟悉产品全生命周期管理、跨团队项目推进与数据驱动迭代，对核心业务指标转化与用户体验提升有实际成果者优先。";
+        }
+        if ("Data_Analyst".equals(targetRole)) {
+            return "数据分析师（校招）：熟练使用 SQL 进行数据提取与清洗，掌握 Python/R 或 Excel 数据分析工具，具备统计学基础、指标体系搭建、A/B 测试与可视化看板设计能力，能通过业务数据分析定位问题并输出可落地的决策建议。";
+        }
+        if ("Operations".equals(targetRole)) {
+            return "运营 / 市场专员（校招）：熟悉内容运营、用户增长或活动营销全流程，具备渠道投放、社群运营、活动策划与复盘能力，能围绕拉新、促活、留存、转化等核心指标制定策略并通过数据复盘持续优化 ROI，有校园或实习运营案例者优先。";
+        }
+        return targetRole + "：考察候选人与「" + targetRole + "」岗位核心职责的匹配度、过往项目或实习经历的业务闭环与可量化成果、专业能力深度及逻辑表达。";
     }
 
     private ServerSentEvent<Object> sse(String eventName, Object data) {

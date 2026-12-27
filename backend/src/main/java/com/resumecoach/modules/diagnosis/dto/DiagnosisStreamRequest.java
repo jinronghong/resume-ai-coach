@@ -10,7 +10,7 @@ public record DiagnosisStreamRequest(
         Long resumeId,
 
         @NotBlank(message = "targetRole 不能为空")
-        @Pattern(regexp = "^[A-Za-z0-9_]{1,64}$", message = "targetRole 仅支持字母、数字、下划线，长度 1-64")
+        @Pattern(regexp = "^[\\u4e00-\\u9fa5A-Za-z0-9_\\- /+.#()（）]{1,64}$", message = "目标岗位名称长度需在 1-64 字符内，不能包含特殊引号")
         String targetRole,
 
         @Size(max = 10000, message = "JD 内容长度不能超过 10000 字符")

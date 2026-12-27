@@ -25,9 +25,9 @@ import {
 } from 'lucide-react';
 import {
   PARSE_STATUS_LABELS,
-  ROLE_LABELS,
   diagnosisApi,
   formatDateTime,
+  getRoleDisplayName,
   resumeApi,
 } from '../lib/api';
 import type {
@@ -42,6 +42,7 @@ import type {
 import { useSseStream } from '../hooks/useSseStream';
 import { useAuth } from '../context/AuthContext';
 import { MarkdownReport } from '../components/MarkdownReport';
+import { RoleSelector } from '../components/RoleSelector';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 const DIAGNOSIS_COST_CREDITS = 20;
@@ -202,7 +203,7 @@ export default function WorkspacePage() {
             setJdExpanded(false);
             setTaskId(detail.id);
             setReportResumeId(detail.resumeId ?? latestSuccess.resumeId);
-            if (detail.targetRole === 'Java_Backend' || detail.targetRole === 'AI_Agent') {
+            if (detail.targetRole) {
               setTargetRole(detail.targetRole);
               setReportRole(detail.targetRole);
             }
@@ -273,16 +274,21 @@ export default function WorkspacePage() {
   const lowBalance = user !== null && user.balanceCredits < DIAGNOSIS_COST_CREDITS;
 
   const canStart =
-    !!selectedResume && selectedResume.parseStatus === 'SUCCESS' && !isStreaming && !uploading;
+    !!selectedResume &&
+    selectedResume.parseStatus === 'SUCCESS' &&
+    targetRole.trim().length > 0 &&
+    !isStreaming &&
+    !uploading;
 
   const handleStartDiagnosis = async () => {
     if (!canStart || !selectedResume) return;
+    const trimmedRole = targetRole.trim();
     selectedHistoryRef.current = true;
     setError(null);
     setReport('');
     setTaskId(null);
     setReportResumeId(selectedResume.id);
-    setReportRole(targetRole);
+    setReportRole(trimmedRole);
     setReportJdText(jdText.trim() || null);
     setJdExpanded(false);
     setJdCopied(false);
@@ -297,7 +303,7 @@ export default function WorkspacePage() {
         url: '/api/diagnosis/stream',
         body: {
           resumeId: selectedResume.id,
-          targetRole,
+          targetRole: trimmedRole,
           jdText: jdText.trim() ? jdText.trim() : undefined,
         },
         onEvent: (event, data) => {
@@ -349,7 +355,7 @@ export default function WorkspacePage() {
       setCached(false);
       setDone(detail.status === 'SUCCESS');
       if (item.resumeId) setSelectedResumeId(item.resumeId);
-      if (item.targetRole === 'Java_Backend' || item.targetRole === 'AI_Agent') {
+      if (item.targetRole) {
         setTargetRole(item.targetRole);
         setReportRole(item.targetRole);
       }
@@ -475,7 +481,7 @@ export default function WorkspacePage() {
 
   const handleExportMarkdown = () => {
     if (!report) return;
-    const roleLabel = (ROLE_LABELS[reportRole] || reportRole || '通用岗位').replace(
+    const roleLabel = (getRoleDisplayName(reportRole) || '通用岗位').replace(
       /[\\/:*?"<>|]+/g,
       '-',
     );
@@ -745,23 +751,7 @@ export default function WorkspacePage() {
             <section className="card-panel space-y-4 p-5">
               <div>
                 <label className="mb-2 block text-sm font-semibold text-ink">目标岗位</label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(Object.keys(ROLE_LABELS) as TargetRole[]).map((role) => (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => setTargetRole(role)}
-                      className={`rounded-lg border px-3 py-2.5 text-xs font-medium transition-colors ${
-                        targetRole === role
-                          ? 'border-brand bg-brand-soft text-brand'
-                          : 'border-line bg-white text-muted hover:border-brand-border hover:text-ink'
-                      }`}
-                    >
-                      {ROLE_LABELS[role]}
-                      <span className="mt-0.5 block text-[11px] font-normal text-faint">{role}</span>
-                    </button>
-                  ))}
-                </div>
+                <RoleSelector value={targetRole} onChange={setTargetRole} disabled={isStreaming} />
               </div>
 
               <div>
@@ -799,11 +789,13 @@ export default function WorkspacePage() {
                   className="btn-primary w-full py-2.5"
                 >
                   <Sparkles size={15} />
-                  {!selectedResume
-                    ? '请先上传或选择简历'
-                    : selectedResume.parseStatus !== 'SUCCESS'
-                      ? '等待简历解析完成后开始'
-                      : '开始简历诊断（20 积分）'}
+                  {!targetRole.trim()
+                    ? '请输入目标岗位'
+                    : !selectedResume
+                      ? '请先上传或选择简历'
+                      : selectedResume.parseStatus !== 'SUCCESS'
+                        ? '等待简历解析完成后开始'
+                        : '开始简历诊断（20 积分）'}
                 </button>
               )}
 
@@ -886,7 +878,7 @@ export default function WorkspacePage() {
                           </span>
                         </div>
                         <div className="mt-1 text-[11px] text-faint">
-                          {ROLE_LABELS[item.targetRole] || item.targetRole} · {formatDateTime(item.createdAt)}
+                          {getRoleDisplayName(item.targetRole)} · {formatDateTime(item.createdAt)}
                         </div>
                         <div className="mt-1 line-clamp-1 text-[11px] text-muted">JD：{item.jdPreview}</div>
                       </button>

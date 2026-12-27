@@ -37,7 +37,22 @@ export interface ResumeListItemResponse {
   createdAt: string;
 }
 
-export type TargetRole = 'Java_Backend' | 'AI_Agent';
+export type TargetRole = string;
+
+export interface PresetRole {
+  value: string;
+  label: string;
+  hasKb?: boolean;
+}
+
+export const PRESET_ROLES: PresetRole[] = [
+  { value: 'Java_Backend', label: 'Java 后端开发', hasKb: true },
+  { value: 'AI_Agent', label: 'AI / 大模型应用', hasKb: true },
+  { value: 'Frontend', label: '前端开发' },
+  { value: 'Product_Manager', label: '产品经理' },
+  { value: 'Data_Analyst', label: '数据分析' },
+  { value: 'Operations', label: '运营 / 市场' },
+];
 
 export interface StartInterviewResponse {
   sessionId: number;
@@ -272,8 +287,16 @@ export function formatDateTime(value?: string | null): string {
 
 export const ROLE_LABELS: Record<string, string> = {
   Java_Backend: 'Java 后端开发',
-  AI_Agent: 'AI Agent / 大模型应用',
+  AI_Agent: 'AI / 大模型应用',
+  Frontend: '前端开发',
+  Product_Manager: '产品经理',
+  Data_Analyst: '数据分析',
+  Operations: '运营 / 市场',
 };
+
+export function getRoleDisplayName(role: string): string {
+  return ROLE_LABELS[role] || role;
+}
 
 export const PARSE_STATUS_LABELS: Record<string, string> = {
   PENDING: '排队解析中',
