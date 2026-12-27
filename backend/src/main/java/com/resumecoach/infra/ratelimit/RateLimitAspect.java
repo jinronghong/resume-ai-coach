@@ -25,6 +25,7 @@ public class RateLimitAspect {
             end
             return c
             """;
+    private static final RedisScript<Long> FIXED_WINDOW_REDIS_SCRIPT = RedisScript.of(FIXED_WINDOW_SCRIPT, Long.class);
 
     private final StringRedisTemplate stringRedisTemplate;
 
@@ -41,9 +42,8 @@ public class RateLimitAspect {
                 : rateLimit.key();
         String redisKey = "rate_limit:" + name + ":" + dimension + ":" + identifier;
 
-        RedisScript<Long> script = RedisScript.of(FIXED_WINDOW_SCRIPT, Long.class);
         Long count = stringRedisTemplate.execute(
-                script, Collections.singletonList(redisKey), String.valueOf(rateLimit.windowSeconds()));
+                FIXED_WINDOW_REDIS_SCRIPT, Collections.singletonList(redisKey), String.valueOf(rateLimit.windowSeconds()));
         if (count != null && count > rateLimit.limit()) {
             throw new BizException(429, "请求过于频繁，请稍后再试");
         }
