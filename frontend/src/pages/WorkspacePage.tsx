@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Copy,
   FileText,
@@ -60,7 +62,41 @@ export default function WorkspacePage() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pollTimersRef = useRef<Map<number, number>>(new Map());
-  const reportTopRef = useRef<HTMLDivElement>(null);
+  const reportBodyRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const [scrollMetrics, setScrollMetrics] = useState({
+    canScroll: false,
+    nearBottom: true,
+    scrolledFar: false,
+  });
+
+  const syncScrollMetrics = useCallback(() => {
+    const el = reportBodyRef.current;
+    if (!el) return;
+    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 80;
+    stickToBottomRef.current = nearBottom;
+    const next = {
+      canScroll: el.scrollHeight > el.clientHeight + 1,
+      nearBottom,
+      scrolledFar: el.scrollTop > 240,
+    };
+    setScrollMetrics((prev) =>
+      prev.canScroll === next.canScroll &&
+      prev.nearBottom === next.nearBottom &&
+      prev.scrolledFar === next.scrolledFar
+        ? prev
+        : next,
+    );
+  }, []);
+
+  useEffect(() => {
+    const el = reportBodyRef.current;
+    if (!el) return;
+    if (isStreaming && stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+    syncScrollMetrics();
+  }, [report, isStreaming, detailLoading, syncScrollMetrics]);
 
   const stopPolling = useCallback((id: number) => {
     const timer = pollTimersRef.current.get(id);
@@ -200,7 +236,8 @@ export default function WorkspacePage() {
     setCached(false);
     setDone(false);
     setCopied(false);
-    reportTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    stickToBottomRef.current = true;
+    if (reportBodyRef.current) reportBodyRef.current.scrollTop = 0;
 
     try {
       await start({
@@ -250,6 +287,7 @@ export default function WorkspacePage() {
       setTaskId(detail.id);
       setCached(false);
       setDone(detail.status === 'SUCCESS');
+      if (reportBodyRef.current) reportBodyRef.current.scrollTop = 0;
       if (item.resumeId) setSelectedResumeId(item.resumeId);
       if (item.targetRole === 'Java_Backend' || item.targetRole === 'AI_Agent') {
         setTargetRole(item.targetRole);
@@ -272,9 +310,23 @@ export default function WorkspacePage() {
     }
   };
 
+  const handleScrollJump = () => {
+    const el = reportBodyRef.current;
+    if (!el) return;
+    if (isStreaming) {
+      stickToBottomRef.current = true;
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      el.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const showScrollJump =
+    scrollMetrics.canScroll && (!scrollMetrics.nearBottom || scrollMetrics.scrolledFar);
+
   return (
-    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
-      <div className="space-y-4">
+    <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)] lg:h-[calc(100vh-96px)] lg:items-stretch lg:overflow-hidden">
+      <div className="thin-scrollbar space-y-4 lg:h-full lg:overflow-y-auto lg:pr-1">
         <section className="card-panel p-5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-ink">简历文件</h2>
@@ -518,11 +570,8 @@ export default function WorkspacePage() {
         </section>
       </div>
 
-      <section className="card-panel flex min-h-[680px] flex-col overflow-hidden">
-        <div
-          ref={reportTopRef}
-          className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4"
-        >
+      <section className="card-panel relative flex min-h-[680px] flex-col overflow-hidden lg:h-full lg:min-h-0">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-line px-6 py-4">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-base font-semibold text-ink">简历诊断报告</h1>
             {cached && (
@@ -557,13 +606,17 @@ export default function WorkspacePage() {
         </div>
 
         {error && (
-          <div className="mx-6 mt-4 flex items-start gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
+          <div className="mx-6 mt-4 flex shrink-0 items-start gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700">
             <AlertCircle size={15} className="mt-0.5 shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
-        <div className="flex-1 px-6 py-6 sm:px-8">
+        <div
+          ref={reportBodyRef}
+          onScroll={syncScrollMetrics}
+          className="thin-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8"
+        >
           {report ? (
             <>
               <MarkdownReport content={report} />
@@ -599,6 +652,17 @@ export default function WorkspacePage() {
             </div>
           )}
         </div>
+
+        {showScrollJump && (
+          <button
+            type="button"
+            onClick={handleScrollJump}
+            className="absolute bottom-5 right-6 z-10 flex items-center gap-1.5 rounded-full border border-line bg-white/95 px-3 py-1.5 text-xs font-medium text-muted shadow-md transition-colors hover:border-brand-border hover:text-brand"
+          >
+            {isStreaming ? <ArrowDown size={13} /> : <ArrowUp size={13} />}
+            {isStreaming ? '回到底部' : '回到顶部'}
+          </button>
+        )}
       </section>
     </div>
   );
