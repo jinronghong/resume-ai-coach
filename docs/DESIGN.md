@@ -95,32 +95,32 @@ resume-ai-coach/
 │   └── src/main/
 │       ├── java/com/resumecoach/
 │       │   ├── ResumeCoachApplication.java
-│       │   ├── common/             # Result<T>、BizException、GlobalExceptionHandler、JwtUtil、HashUtil
+│       │   ├── common/             # Result<T>、BizException、GlobalExceptionHandler、JwtUtil、HashUtil、JwtAuthInterceptor、UserContext
 │       │   ├── infra/
-│       │   │   ├── ai/             # AiProviderProperties、MultiModelAiConfig、ResilientChatService、KnowledgeIngestionService
-│       │   │   ├── storage/        # FileStorageService、LocalFileStorageImpl、OssFileStorageImpl
-│       │   │   ├── ratelimit/      # Redis 令牌桶限流注解与切面
-│       │   │   └── config/         # Redisson、MyBatis、异步线程池、CORS
-│       │   └── modules/            # 5 大业务域（每个域内聚 controller/service/mapper/dto/entity）
-│       │       ├── auth/           # 注册、登录、JWT 签发
-│       │       ├── resume/         # PDF 上传、PDFBox 提取、异步结构化解析
-│       │       ├── diagnosis/      # JD 诊断、RAG 召回、SSE 流式输出、缓存命中
-│       │       ├── interview/      # 3 层追问树、6 轮流式对话、摘要压缩、复盘报告
-│       │       └── billing/        # 积分钱包、两阶段冻结/结算/退款、僵尸任务对账、卡密/支付回调
+│       │   │   ├── ai/             # AiProviderProperties、MultiModelAiConfig、ResilientChatService、KnowledgeIngestionService、AiHealthController、KnowledgeIngestionController
+│       │   │   ├── storage/        # FileStorageService、LocalFileStorageImpl（已通过 FileStorageService 预留扩展点，生产可按需切换 OssFileStorageImpl）
+│       │   │   ├── ratelimit/      # @RateLimit、LimitType、RateLimitAspect（基于 Redis Lua 固定窗口原子计数，支持 IP / USER_ID 维度）
+│       │   │   └── config/         # WebConfig（JWT 拦截器注册）、AsyncConfig（异步线程池）；Redisson 由 Starter 自动装配
+│       │   └── modules/            # 5 大业务域（每个域内聚 controller/service/mapper/dto/entity，跨模块仅调 Service 接口）
+│       │       ├── auth/           # 注册、登录、获取当前用户（/api/auth/me）、JWT 签发
+│       │       ├── resume/         # PDF 上传、PDFBox 提取、历史列表、异步结构化解析
+│       │       ├── diagnosis/      # JD 诊断、RAG 召回、SSE 流式输出、缓存命中、历史列表、ZombieTaskReconciler 僵尸任务对账（置于本模块以消除对 billing 的反向依赖，保持 diagnosis → billing 单向依赖）
+│       │       ├── interview/      # 3 层追问树、6 轮流式对话、摘要压缩、复盘报告、历史面试列表
+│       │       └── billing/        # 积分钱包、两阶段冻结/结算/退款、卡密核销（支付回调为二期规划）
 │       └── resources/
-│           ├── application.yml
-│           ├── application-prod.yml
-│           ├── mapper/
+│           ├── application.yml     # 主配置；MyBatis 采用注解映射（@Select/@Insert 等），无 XML mapper 目录
+│           ├── application-prod.yml # 生产环境覆盖配置（数据库/Redis/JWT/ADMIN_SECRET/API Key 均强制读取环境变量）
 │           ├── prompts/            # Prompt 模板外置（resume_extract_v1.st / jd_diagnosis_v1.st / interview_tree_v1.st）
 │           └── knowledge/          # RAG 面试考点 Markdown（Java_Backend.md / AI_Agent.md）
 └── frontend/                       # React + Vite 前端工程
     ├── package.json
+    ├── Dockerfile                  # Node 多阶段构建 + Nginx 托管静态资源
     ├── vite.config.ts              # 配置 /api 代理到 localhost:8080
     └── src/
         ├── api/                    # client.ts、auth.ts、resume.ts、diagnosis.ts、interview.ts、wallet.ts
         ├── hooks/useSseStream.ts   # 封装 @microsoft/fetch-event-source
         ├── stores/useAuthStore.ts  # 登录态与实时积分余额
-        ├── components/             # Navbar.tsx、MarkdownViewer.tsx、CreditRedeemModal.tsx
+        ├── components/             # Navbar.tsx、MarkdownReport.tsx
         ├── pages/                  # LoginPage.tsx、WorkspacePage.tsx、InterviewPage.tsx、WalletPage.tsx
         └── types/
 ```
@@ -396,18 +396,24 @@ CREATE TABLE cdkey_codes (
 
 | 模块 | 方法与路径 | 说明 | 关键机制 |
 | :--- | :--- | :--- | :--- |
-| 健康检查 | `GET /api/health/ai` | 开发期验证多模型连通性 | 调用 `deepseekChatClient` 返回探活响应 |
-| 鉴权 | `POST /api/auth/register` | 邮箱注册 | 同事务发放 20 注册积分 + 写账本 |
+| 健康检查 | `GET /api/health/ai` | 开发期验证多模型连通性（支持 `model=deepseek\|qwen`） | 仅 `dev` profile 生效（`@Profile("dev")`），免 JWT 鉴权 |
+| 鉴权 | `POST /api/auth/register` | 邮箱注册 | 同事务发放 20 注册积分 + 写账本（幂等流水）；按 IP 限流 60 秒最多 5 次 |
 | 鉴权 | `POST /api/auth/login` | 登录签发 JWT | BCrypt 密码校验 |
-| 简历 | `POST /api/resumes/upload` | 上传 PDF 简历 | 校验大小/页数、`file_hash` 秒传、投递异步解析 |
+| 鉴权 | `GET /api/auth/me` | 获取当前登录用户信息 | JWT 拦截器解析写入 `UserContext` |
+| 简历 | `POST /api/resumes/upload` | 上传 PDF 简历 | 校验大小/页数、`HashUtil` 计算 `file_hash` 秒传、投递异步解析 |
+| 简历 | `GET /api/resumes` | 当前用户历史简历列表 | SQL 按 `user_id` 过滤防越权 |
 | 简历 | `GET /api/resumes/{id}` | 轮询解析状态与结构化 JSON | 必须校验 `AND user_id = #{uid}` 防越权 |
-| 诊断 | `POST /api/diagnosis/stream` | 流式简历诊断（SSE） | 缓存命中免费返回 → 预扣 20 积分 → RAG + 流式输出 → 结算/退款 |
-| 面试 | `POST /api/interviews/start` | 开启模拟面试 | 预扣 50 积分 → 生成 3 层追问树 → 返回开场提问 |
+| 诊断 | `POST /api/diagnosis/stream` | 流式简历诊断（SSE） | 按 USER_ID 限流 60 秒最多 5 次；缓存命中免费返回 → 预冻结 20 积分 → RAG + 流式输出（记录实际 `model_used`）→ 结算/退款 |
+| 诊断 | `GET /api/diagnosis` | 当前用户历史诊断列表 | 过滤 `report_content` 为空的失败预检记录，仅展示 `SUCCESS` / `RUNNING` 等有效记录；SQL 带 `user_id` 防越权 |
+| 诊断 | `GET /api/diagnosis/{taskId}` | 查询单次诊断任务详情与报告 | 按 `id` + `user_id` 查询防越权 |
+| 面试 | `POST /api/interviews/start` | 开启模拟面试 | 按 USER_ID 限流 60 秒最多 5 次；预扣 50 积分 → 生成 3 层追问树（同步降级 callWithFallback）→ 返回开场提问，异常自动退款 |
 | 面试 | `POST /api/interviews/{id}/reply` | 提交回答并流式追问（SSE） | 最近 3 轮原文 + 历史摘要压缩，第 6 轮自动触发复盘 |
-| 面试 | `GET /api/interviews/{id}/report` | 获取面试复盘报告 | 返回薄弱点、得分与参考高分答法 |
-| 钱包 | `GET /api/wallet/summary` | 查询余额、冻结积分与流水 | 分页展示 `credit_ledger` |
+| 面试 | `GET /api/interviews/{id}/report` | 获取面试复盘报告 | 返回薄弱点、得分与参考高分答法；按 `session_id` + `user_id` 校验归属 |
+| 面试 | `GET /api/interviews` | 当前用户历史面试列表 | SQL 按 `user_id` 过滤防越权 |
+| 知识库 | `POST /api/admin/knowledge/ingest` | 手动触发 RAG 知识库灌库 | 需 JWT 鉴权 + 请求头 `X-Admin-Secret` 校验（读取 `ADMIN_SECRET`，不匹配返回 403） |
+| 钱包 | `GET /api/wallet/summary` | 查询余额、冻结积分与流水 | 返回 `balanceCredits`、`frozenCredits` 及默认最近 20 条 `credit_ledger` 流水 |
 | 支付 | `POST /api/pay/cdkey/redeem` | 卡密核销充值 | `WHERE code=? AND status='UNUSED'` 原子防并发刷码 |
-| 支付 | `POST /api/pay/notify/{channel}` | 聚合支付异步回调 | 验签 + 订单状态 CAS 更新 + 幂等入账 |
+| 支付 | `POST /api/pay/notify/{channel}` | 聚合支付异步回调 | 二期规划（暂未实现，当前阶段通过卡密兑换积分） |
 
 ---
 

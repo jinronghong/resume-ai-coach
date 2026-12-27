@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.resumecoach.common.BizException;
+import com.resumecoach.common.HashUtil;
 import com.resumecoach.infra.storage.FileStorageService;
 import com.resumecoach.modules.resume.dto.ResumeDetailResponse;
 import com.resumecoach.modules.resume.dto.ResumeListItemResponse;
@@ -17,9 +18,6 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.List;
 
 @Service
@@ -68,7 +66,7 @@ public class ResumeService {
         }
 
         String rawText = extractPdfText(bytes);
-        String fileHash = sha256Hex(bytes);
+        String fileHash = HashUtil.sha256Hex(bytes);
 
         ResumeDocument existing = resumeMapper.findSuccessByUserIdAndHash(userId, fileHash);
         if (existing != null) {
@@ -121,14 +119,6 @@ public class ResumeService {
             throw e;
         } catch (IOException e) {
             throw new BizException("PDF 文件损坏或无法解析");
-        }
-    }
-
-    private String sha256Hex(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 算法不可用", e);
         }
     }
 

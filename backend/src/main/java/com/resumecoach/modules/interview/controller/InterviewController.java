@@ -3,6 +3,8 @@ package com.resumecoach.modules.interview.controller;
 import com.resumecoach.common.BizException;
 import com.resumecoach.common.Result;
 import com.resumecoach.common.UserContext;
+import com.resumecoach.infra.ratelimit.LimitType;
+import com.resumecoach.infra.ratelimit.RateLimit;
 import com.resumecoach.modules.interview.dto.InterviewListItemResponse;
 import com.resumecoach.modules.interview.dto.InterviewReportResponse;
 import com.resumecoach.modules.interview.dto.ReplyRequest;
@@ -32,6 +34,7 @@ public class InterviewController {
         this.interviewService = interviewService;
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 5, windowSeconds = 60)
     @PostMapping("/start")
     public Result<StartInterviewResponse> start(@Valid @RequestBody StartInterviewRequest request) {
         return Result.ok(interviewService.startInterview(currentUserId(), request));

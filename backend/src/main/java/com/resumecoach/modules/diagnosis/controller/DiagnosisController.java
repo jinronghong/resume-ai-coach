@@ -3,6 +3,8 @@ package com.resumecoach.modules.diagnosis.controller;
 import com.resumecoach.common.BizException;
 import com.resumecoach.common.Result;
 import com.resumecoach.common.UserContext;
+import com.resumecoach.infra.ratelimit.LimitType;
+import com.resumecoach.infra.ratelimit.RateLimit;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisStreamRequest;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskResponse;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisTaskSummaryResponse;
@@ -30,6 +32,7 @@ public class DiagnosisController {
         this.diagnosisService = diagnosisService;
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 5, windowSeconds = 60)
     @PostMapping(value = "/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Object>> stream(@Valid @RequestBody DiagnosisStreamRequest request) {
         return diagnosisService.streamDiagnosis(currentUserId(), request);

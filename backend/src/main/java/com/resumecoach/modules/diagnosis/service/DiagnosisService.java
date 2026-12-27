@@ -1,6 +1,7 @@
 package com.resumecoach.modules.diagnosis.service;
 
 import com.resumecoach.common.BizException;
+import com.resumecoach.common.HashUtil;
 import com.resumecoach.infra.ai.ResilientChatService;
 import com.resumecoach.modules.billing.service.CreditBillingService;
 import com.resumecoach.modules.diagnosis.dto.DiagnosisStreamRequest;
@@ -26,9 +27,6 @@ import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -75,7 +73,7 @@ public class DiagnosisService {
             String jdText = request.jdText() == null || request.jdText().isBlank()
                     ? defaultJd(request.targetRole())
                     : request.jdText().trim();
-            String jdHash = sha256Hex(jdText);
+            String jdHash = HashUtil.sha256Hex(jdText);
 
             DiagnosisTask cached = diagnosisTaskMapper.findCachedSuccess(request.resumeId(), jdHash, userId);
             if (cached != null) {
@@ -282,11 +280,4 @@ public class DiagnosisService {
         return map;
     }
 
-    private String sha256Hex(String text) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 算法不可用", e);
-        }
-    }
 }
