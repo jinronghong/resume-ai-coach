@@ -1,0 +1,41 @@
+spring:
+  config:
+    import: optional:file:../.env[.properties]
+  application:
+    name: resume-ai-coach
+  datasource:
+    url: jdbc:postgresql://localhost:5432/resume_ai
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:dev_password_123}
+  ai:
+    model:
+      chat: none
+    openai:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode
+      api-key: ${QWEN_API_KEY}
+      embedding:
+        options:
+          model: text-embedding-v3
+          dimensions: 1024
+    vectorstore:
+      pgvector:
+        initialize-schema: true
+        schema-name: public
+        table-name: knowledge_chunks
+        dimensions: 1024
+        index-type: HNSW
+        distance-type: COSINE_DISTANCE
+        remove-existing-vector-store-table: false
+
+ai:
+  providers:
+    deepseek:
+      base-url: https://api.deepseek.com
+      api-key: ${DEEPSEEK_API_KEY}
+      model: deepseek-chat
+      temperature: 0.3
+    qwen:
+      base-url: https://dashscope.aliyuncs.com/compatible-mode
+      api-key: ${QWEN_API_KEY}
+      model: qwen-plus
+      temperature: 0.3

@@ -1,0 +1,8 @@
+.env
+.trae/skills/
+.agents/
+uploads/
+backend/target/
+frontend/node_modules/
+.agents/
+.trae/
