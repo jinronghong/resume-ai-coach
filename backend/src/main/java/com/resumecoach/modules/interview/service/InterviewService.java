@@ -21,6 +21,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -49,12 +51,16 @@ public class InterviewService {
     private static final int MAX_ROUNDS = 6;
     private static final int RECENT_MESSAGE_LIMIT = 6; // 最近 3 轮对话（提问+回答）最多 6 条
     private static final int SUMMARY_MAX_CHARS = 200;
+    private static final RedisScript<Long> UNLOCK_SCRIPT = RedisScript.of(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
 
     private final InterviewSessionMapper interviewSessionMapper;
     private final InterviewMessageMapper interviewMessageMapper;
     private final ResumeService resumeService;
     private final CreditBillingService creditBillingService;
     private final ResilientChatService resilientChatService;
+    private final StringRedisTemplate stringRedisTemplate;
     private final ObjectMapper objectMapper;
     private final Executor summaryExecutor;
     private final String treePrompt;
@@ -64,6 +70,7 @@ public class InterviewService {
                             ResumeService resumeService,
                             CreditBillingService creditBillingService,
                             ResilientChatService resilientChatService,
+                            StringRedisTemplate stringRedisTemplate,
                             ObjectMapper objectMapper,
                             @Qualifier("resumeParseExecutor") Executor summaryExecutor) throws IOException {
         this.interviewSessionMapper = interviewSessionMapper;
@@ -71,6 +78,7 @@ public class InterviewService {
         this.resumeService = resumeService;
         this.creditBillingService = creditBillingService;
         this.resilientChatService = resilientChatService;
+        this.stringRedisTemplate = stringRedisTemplate;
         this.objectMapper = objectMapper;
         this.summaryExecutor = summaryExecutor;
         this.treePrompt = new ClassPathResource("prompts/interview_tree_v1.st")
@@ -139,6 +147,8 @@ public class InterviewService {
     }
 
     public Flux<ServerSentEvent<Object>> replyStream(Long userId, Long sessionId, ReplyRequest request) {
+        String lockKey = null;
+        String lockToken = null;
         try {
             InterviewSession session = interviewSessionMapper.findByIdAndUserId(sessionId, userId);
             if (session == null) {
@@ -153,6 +163,15 @@ public class InterviewService {
                 throw new BizException("已达到最大面试轮次");
             }
 
+            lockKey = "lock:interview:reply:" + sessionId;
+            lockToken = UUID.randomUUID().toString();
+            Boolean acquired = stringRedisTemplate.opsForValue()
+                    .setIfAbsent(lockKey, lockToken, Duration.ofSeconds(120));
+            if (!Boolean.TRUE.equals(acquired)) {
+                return Flux.just(sse("error", payloadOf("sessionId", sessionId,
+                        "message", "当前回答正在生成中，请等待本轮结束后再提交")));
+            }
+
             String answer = request.answer().trim().replace("\u0000", "");
             if (interviewMessageMapper.insertForOwnedSession(sessionId, userId, "CANDIDATE", answer, round) != 1) {
                 throw new BizException("会话状态已变更，请刷新后重试");
@@ -163,6 +182,8 @@ public class InterviewService {
 
             StringBuilder replyBuilder = new StringBuilder();
             AtomicBoolean finalized = new AtomicBoolean(false);
+            final String finalLockKey = lockKey;
+            final String finalLockToken = lockToken;
 
             return resilientChatService.streamWithFallback(systemPrompt, userPrompt)
                     .map(chunk -> {
@@ -174,24 +195,42 @@ public class InterviewService {
                             return Mono.empty();
                         }
                         String reply = replyBuilder.toString();
-                        return Mono.fromCallable(() -> completeReply(userId, sessionId, round, maxRounds, reply))
-                                .subscribeOn(Schedulers.boundedElastic());
+                        return Mono.fromCallable(() -> {
+                            try {
+                                return completeReply(userId, sessionId, round, maxRounds, reply);
+                            } finally {
+                                releaseReplyLock(finalLockKey, finalLockToken);
+                            }
+                        }).subscribeOn(Schedulers.boundedElastic());
                     }))
                     .onErrorResume(ex -> {
                         log.error("面试流式输出失败, sessionId={}, reason={}", sessionId, ex.getMessage());
                         if (!finalized.compareAndSet(false, true)) {
                             return Mono.empty();
                         }
+                        releaseReplyLock(finalLockKey, finalLockToken);
                         return Mono.just(sse("error", payloadOf("sessionId", sessionId,
                                 "message", "面试官回复生成中断，本轮进度未推进，请重新提交回答")));
                     })
                     .doOnCancel(() -> {
                         if (finalized.compareAndSet(false, true)) {
                             log.info("面试流被取消，本轮进度不推进, sessionId={}", sessionId);
+                            releaseReplyLock(finalLockKey, finalLockToken);
                         }
                     });
         } catch (BizException | IOException e) {
+            if (lockKey != null && lockToken != null) {
+                releaseReplyLock(lockKey, lockToken);
+            }
             return Flux.just(sse("error", payloadOf("sessionId", sessionId, "message", e.getMessage())));
+        }
+    }
+
+    private void releaseReplyLock(String lockKey, String lockToken) {
+        try {
+            stringRedisTemplate.execute(UNLOCK_SCRIPT, List.of(lockKey), lockToken);
+        } catch (Exception e) {
+            log.warn("释放面试回答防重锁失败, lockKey={}, reason={}", lockKey, e.getMessage());
         }
     }
 

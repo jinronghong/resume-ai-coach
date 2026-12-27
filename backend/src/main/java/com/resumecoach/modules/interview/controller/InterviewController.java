@@ -41,6 +41,7 @@ public class InterviewController {
         return Result.ok(interviewService.startInterview(currentUserId(), request));
     }
 
+    @RateLimit(type = LimitType.USER_ID, limit = 10, windowSeconds = 60)
     @PostMapping(value = "/{sessionId}/reply", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<Object>> reply(@PathVariable Long sessionId,
                                                @Valid @RequestBody ReplyRequest request) {
